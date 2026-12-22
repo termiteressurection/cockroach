@@ -328,6 +328,7 @@ void main() {
   col = mix(col, fogTarget, fogAmt * 0.62);
 
   // Soft tone-mapping curve so highlights stay luminous & painterly
+  col = max(col, vec3(0.0));
   col = col / (col + vec3(0.95));
   col = pow(col, vec3(0.92));
 
