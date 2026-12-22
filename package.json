@@ -1,0 +1,14 @@
+{
+  "name": "carapace",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "CARAPACE — a colorful, artistic cockroach life simulator powered by its own custom WebGL2 engine, Node SQLite backend, and live WebSocket rooms.",
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server/index.mjs",
+    "test": "node --disable-warning=ExperimentalWarning tests/smoke.mjs"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  }
+}
