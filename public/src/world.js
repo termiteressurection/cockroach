@@ -102,9 +102,9 @@ export function getRoomLayout(roomId) {
       nestPos: [-2.5, 0, -2.0],
       tablePos: [2.7, 0, -2.1],
       ferns: [
-        { pos: [3.4, 0, -3.5], scale: 1.05 },
-        { pos: [-3.5, 0, 2.2], scale: 0.9 },
-        { pos: [1.1, 0, -3.7], scale: 0.85 },
+        { pos: [3.6, 0, -3.5], scale: 1.05 },
+        { pos: [-3.85, 0, -3.35], scale: 0.92 },
+        { pos: [1.3, 0, -3.75], scale: 0.85 },
       ],
       puddles: [
         { x: 0.2, z: 0.3, rx: 1.35, rz: 0.95, rot: 0.35 },

@@ -2,7 +2,7 @@
 
 import crypto from 'node:crypto';
 
-const WS_MAGIC = '258EAFA5-E914-47DA-95AB-C5AB0D65B11C';
+const WS_MAGIC = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const MAX_PAYLOAD_BYTES = 64 * 1024;
 
 export function upgradeToWebSocket(req, socket) {
@@ -20,7 +20,8 @@ export function upgradeToWebSocket(req, socket) {
       'Upgrade: websocket',
       'Connection: Upgrade',
       `Sec-WebSocket-Accept: ${accept}`,
-      '\r\n',
+      '',
+      '',
     ].join('\r\n')
   );
 

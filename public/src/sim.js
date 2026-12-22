@@ -264,6 +264,33 @@ export class CarapaceSim {
         m.speed = damp(m.speed, 0, 7, dt);
       }
     }
+
+    // Gentle personal-space separation so colony mates form a graceful shimmering ring!
+    for (let i = 0; i < this.mates.length; i++) {
+      const a = this.mates[i];
+      for (let j = i + 1; j < this.mates.length; j++) {
+        const b = this.mates[j];
+        const dx = b.pos[0] - a.pos[0];
+        const dz = b.pos[2] - a.pos[2];
+        const d = Math.hypot(dx, dz);
+        if (d > 0.001 && d < 0.95) {
+          const push = (0.95 - d) * 1.4 * dt;
+          const nx = dx / d, nz = dz / d;
+          a.pos[0] = clamp(a.pos[0] - nx * push, -4.0, 4.0);
+          a.pos[2] = clamp(a.pos[2] - nz * push, -3.8, 3.6);
+          b.pos[0] = clamp(b.pos[0] + nx * push, -4.0, 4.0);
+          b.pos[2] = clamp(b.pos[2] + nz * push, -3.8, 3.6);
+        }
+      }
+      const pdx = a.pos[0] - this.player.pos[0];
+      const pdz = a.pos[2] - this.player.pos[2];
+      const pd = Math.hypot(pdx, pdz);
+      if (pd > 0.001 && pd < 0.85) {
+        const push = (0.85 - pd) * 2.2 * dt;
+        a.pos[0] = clamp(a.pos[0] + (pdx / pd) * push, -4.0, 4.0);
+        a.pos[2] = clamp(a.pos[2] + (pdz / pd) * push, -3.8, 3.6);
+      }
+    }
   }
 
   _updateThreat(dt, layout) {

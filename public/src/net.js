@@ -75,8 +75,11 @@ export class CarapaceNet {
 
   connectWS(roomId) {
     this.roomId = roomId;
-    if (this.ws && this.ws.readyState <= WebSocket.OPEN) {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: 'room_switch', roomId }));
+      return;
+    }
+    if (this.ws && this.ws.readyState === WebSocket.CONNECTING) {
       return;
     }
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -91,6 +94,9 @@ export class CarapaceNet {
     this.ws.addEventListener('open', () => {
       this.connected = true;
       this.handlers.onConnection?.(true);
+      if (this.roomId) {
+        this.ws.send(JSON.stringify({ type: 'room_switch', roomId: this.roomId }));
+      }
     });
     this.ws.addEventListener('close', () => {
       this.connected = false;

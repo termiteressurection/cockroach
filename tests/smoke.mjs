@@ -1,8 +1,6 @@
 // End-to-end automated smoke test for CARAPACE's custom HTTP, SQLite DB, REST API, and raw WebSocket multiplayer hub.
 
 import assert from 'node:assert/strict';
-import crypto from 'node:crypto';
-import net from 'node:net';
 import { createCarapaceServer } from '../server/index.mjs';
 
 const app = createCarapaceServer({ dbPath: ':memory:' });
@@ -72,9 +70,9 @@ try {
   assert.ok(after.nestItems.some((i) => i.itemKey === treasure.itemKey));
   assert.ok(after.glyphs.some((g) => g.id === glyphRes.glyph.id));
 
-  // 8. Raw WebSocket multiplayer sync across two live clients!
-  const wsA = await connectRawWS(port, 'kitchen', 'roach-a');
-  const wsB = await connectRawWS(port, 'kitchen', 'roach-b');
+  // 8. Real standard WebSocket multiplayer sync across two live clients (validates RFC 6455 accept header too!)
+  const wsA = await openStandardWS(`ws://127.0.0.1:${port}/ws?room=kitchen&clientId=roach-a`);
+  const wsB = await openStandardWS(`ws://127.0.0.1:${port}/ws?room=kitchen&clientId=roach-b`);
   const welcomeA = await wsA.nextJSON();
   assert.equal(welcomeA.type, 'welcome');
   const welcomeB = await wsB.nextJSON();
@@ -83,7 +81,7 @@ try {
 
   wsA.sendJSON({ type: 'state', name: 'Opalina', x: 0.5, y: 1.2, z: -4.25, nx: 0, ny: 0, nz: 1, fx: 0, fy: 1, fz: 0, speed: 2.0 });
   let sawPeerState = false;
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 6; i++) {
     const msg = await wsB.nextJSON();
     if (msg.type === 'peer_state' && msg.peer.name === 'Opalina' && msg.peer.nz === 1) {
       sawPeerState = true;
@@ -94,83 +92,33 @@ try {
 
   wsA.close();
   wsB.close();
-  console.log('✓ All 8 CARAPACE backend, SQLite, security, and live WebSocket multiplayer checks passed!');
+  console.log('✓ All 8 CARAPACE backend, SQLite, security, and real RFC 6455 WebSocket checks passed!');
 } finally {
   app.close();
 }
 
-function connectRawWS(port, room, clientId) {
+function openStandardWS(url) {
   return new Promise((resolve, reject) => {
-    const key = crypto.randomBytes(16).toString('base64');
-    const sock = net.createConnection(port, '127.0.0.1');
-    let raw = Buffer.alloc(0);
-    let upgraded = false;
+    const ws = new WebSocket(url);
     const queue = [];
     const waiters = [];
-
     const push = (obj) => {
       if (waiters.length > 0) waiters.shift()(obj);
       else queue.push(obj);
     };
-
-    sock.on('connect', () => {
-      sock.write(
-        `GET /ws?room=${room}&clientId=${clientId} HTTP/1.1\r\n` +
-        `Host: 127.0.0.1:${port}\r\n` +
-        `Upgrade: websocket\r\n` +
-        `Connection: Upgrade\r\n` +
-        `Sec-WebSocket-Key: ${key}\r\n` +
-        `Sec-WebSocket-Version: 13\r\n\r\n`
-      );
+    ws.addEventListener('message', (ev) => {
+      try { push(JSON.parse(ev.data)); } catch { /* ignore */ }
     });
-
-    sock.on('data', (chunk) => {
-      raw = Buffer.concat([raw, chunk]);
-      if (!upgraded) {
-        const idx = raw.indexOf('\r\n\r\n');
-        if (idx === -1) return;
-        upgraded = true;
-        raw = raw.subarray(idx + 4);
-        resolve({
-          sendJSON(obj) {
-            const payload = Buffer.from(JSON.stringify(obj), 'utf8');
-            const mask = crypto.randomBytes(4);
-            const masked = Buffer.from(payload);
-            for (let i = 0; i < masked.length; i++) masked[i] ^= mask[i & 3];
-            const hdr = payload.length < 126
-              ? Buffer.from([0x81, 0x80 | payload.length])
-              : Buffer.from([0x81, 0x80 | 126, (payload.length >> 8) & 255, payload.length & 255]);
-            sock.write(Buffer.concat([hdr, mask, masked]));
-          },
-          nextJSON() {
-            if (queue.length > 0) return Promise.resolve(queue.shift());
-            return new Promise((res) => waiters.push(res));
-          },
-          close() {
-            sock.destroy();
-          },
-        });
-      }
-
-      while (raw.length >= 2) {
-        let len = raw[1] & 0x7f;
-        let off = 2;
-        if (len === 126) {
-          if (raw.length < 4) return;
-          len = raw.readUInt16BE(2);
-          off = 4;
-        }
-        if (raw.length < off + len) return;
-        const body = raw.subarray(off, off + len);
-        raw = raw.subarray(off + len);
-        try {
-          push(JSON.parse(body.toString('utf8')));
-        } catch {
-          // ignore
-        }
-      }
+    ws.addEventListener('open', () => {
+      resolve({
+        sendJSON(obj) { ws.send(JSON.stringify(obj)); },
+        nextJSON() {
+          if (queue.length > 0) return Promise.resolve(queue.shift());
+          return new Promise((res) => waiters.push(res));
+        },
+        close() { ws.close(); },
+      });
     });
-
-    sock.on('error', reject);
+    ws.addEventListener('error', (err) => reject(err));
   });
 }

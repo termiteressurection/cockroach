@@ -228,17 +228,20 @@ void main() {
     metal = 0.62;
     emiss = irid * (uGlow * 0.22 + thinFilm * 0.38 * uGlow + uVision * 0.42);
   }
-  // Mirror Honey Puddle (mode 4)
+  // Mirror Honey Puddle (mode 4) — glossy liquid gold reflecting neon & rain sky!
   else if (uMode > 3.5 && uMode < 4.5) {
-    float w1 = sin(vWorldPos.x * 10.0 + uTime * 2.2) * cos(vWorldPos.z * 8.0 - uTime * 1.8) * 0.04;
-    N = normalize(vec3(w1, 1.0, w1 * 0.8));
-    float fres = pow(1.0 - max(dot(N, V), 0.0), 3.0);
-    vec3 reflCol = mix(uColorB, uNeonA, smoothstep(-1.0, 1.5, vWorldPos.x) * 0.45);
-    reflCol = mix(reflCol, uNeonB, smoothstep(1.2, -1.5, vWorldPos.x) * 0.42);
-    albedo = mix(uColor, reflCol, fres * 0.72 + 0.18);
-    rough = 0.05;
-    metal = 0.4;
-    emiss = uColor * 0.28 + reflCol * fres * 0.38;
+    float rad = length(vUv - 0.5) * 2.0;
+    float w1 = sin(vWorldPos.x * 12.0 + uTime * 2.5) * cos(vWorldPos.z * 9.5 - uTime * 2.0) * 0.08;
+    float w2 = sin(vWorldPos.x * 24.0 - uTime * 3.1) * 0.03;
+    N = normalize(vec3(w1 + w2, 1.0, w1 * 0.85 - w2));
+    float fres = pow(1.0 - max(dot(N, V), 0.0), 2.1);
+    vec3 skyMirror = mix(uNeonA, uNeonB, smoothstep(-0.8, 1.8, vWorldPos.x + sin(uTime * 0.4) * 0.4));
+    vec3 goldCore = mix(uColor * 0.55, uColorB * 1.15, smoothstep(0.95, 0.15, rad));
+    float specHi = pow(max(dot(reflect(-normalize(uSunDir), N), V), 0.0), 42.0);
+    albedo = mix(goldCore, skyMirror, fres * 0.65 + 0.18);
+    rough = 0.04;
+    metal = 0.55;
+    emiss = goldCore * 0.36 + skyMirror * fres * 0.52 + uSunColor * specHi * 1.4;
   }
   // Bottle cap scalloped sheen (mode 7)
   else if (uMode > 6.5 && uMode < 7.5) {
@@ -363,11 +366,13 @@ uniform float uOpacity;
 
 void main() {
   float edge = sin(vUv.y * 3.14159265);
-  float endFade = smoothstep(0.0, 0.14, vUv.x) * smoothstep(1.0, 0.84, vUv.x);
-  float flow = 0.55 + 0.45 * sin(vUv.x * 16.0 - uTime * 3.2 + sin(vUv.y * 3.14) * 2.0);
+  float endFade = smoothstep(0.0, 0.10, vUv.x) * smoothstep(1.0, 0.88, vUv.x);
+  float flow = 0.62 + 0.38 * sin(vUv.x * 14.0 - uTime * 2.9 + vUv.y * 3.14);
+  float strand = 0.65 + 0.35 * sin(vUv.y * 12.0 + vUv.x * 6.0 - uTime * 1.8);
   vec3 col = mix(uColorA, uColorB, vUv.x);
-  float alpha = edge * edge * endFade * flow * uOpacity * (0.48 + 0.85 * uVision);
-  fragColor = vec4(col * (1.25 + 0.55 * uVision), clamp(alpha, 0.0, 1.0));
+  col = mix(col, vec3(1.0, 0.9, 0.68), pow(edge, 4.0) * 0.42);
+  float alpha = pow(edge, 1.35) * endFade * flow * strand * uOpacity * (0.68 + 0.75 * uVision);
+  fragColor = vec4(col * (1.35 + 0.65 * uVision), clamp(alpha, 0.0, 1.0));
 }
 `;
 

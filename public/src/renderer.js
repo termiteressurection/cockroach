@@ -326,11 +326,11 @@ export class CarapaceRenderer {
     });
 
     // Honey / Rain mirror puddles
-    const puddleCol = roomMeta.id === 'alley' ? [0.18, 0.16, 0.34] : roomMeta.id === 'conservatory' ? [0.22, 0.52, 0.44] : [0.78, 0.46, 0.08];
-    const puddleB = roomMeta.id === 'alley' ? [0.62, 0.28, 0.78] : roomMeta.id === 'conservatory' ? [0.42, 0.92, 0.74] : [1.0, 0.78, 0.24];
+    const puddleCol = roomMeta.id === 'alley' ? [0.22, 0.16, 0.42] : roomMeta.id === 'conservatory' ? [0.2, 0.56, 0.46] : [0.85, 0.50, 0.08];
+    const puddleB = roomMeta.id === 'alley' ? [0.85, 0.34, 0.96] : roomMeta.id === 'conservatory' ? [0.55, 1.0, 0.82] : [1.0, 0.84, 0.32];
     for (const pd of layout.puddles) {
       this._drawMesh(this.meshes.puddle, m4Simple(pd.x, 0.015, pd.z, 0, pd.rot, 0, pd.rx, 1, pd.rz), {
-        mode: 4, color: puddleCol, colorB: puddleB, opacity: 0.82,
+        mode: 4, color: puddleCol, colorB: puddleB, opacity: 0.9,
       });
     }
 
@@ -415,6 +415,7 @@ export class CarapaceRenderer {
 
     // --- 2. TRANSLUCENT AURORA SCENT RIBBONS ---
     gl.depthMask(false);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
     gl.useProgram(this.ribbonProg.program);
     gl.uniformMatrix4fv(this.ribbonProg.u.uProjView, false, this.projView);
     gl.uniform1f(this.ribbonProg.u.uTime, t);
@@ -424,50 +425,57 @@ export class CarapaceRenderer {
     const nearest = sim.getNearestActiveNode();
     if (nearest) {
       this._drawAuroraRibbon(
-        add3(sim.player.pos, scale3(sim.player.normal, 0.24)),
+        add3(sim.player.pos, scale3(sim.player.normal, 0.28)),
         [nearest.x, 0.36, nearest.z],
-        hexToRgb(nearest.color),
+        [1.0, 0.82, 0.38],
         neonA,
-        0.13,
-        0.85,
+        0.22,
+        0.78,
         t
       );
     }
     if (sim.player.carrying) {
       this._drawAuroraRibbon(
-        add3(sim.player.pos, scale3(sim.player.normal, 0.28)),
-        [layout.nestPos[0], 0.52, layout.nestPos[2]],
-        [1.0, 0.78, 0.32],
-        [1.0, 0.48, 0.72],
-        0.16,
-        0.98,
+        add3(sim.player.pos, scale3(sim.player.normal, 0.3)),
+        [layout.nestPos[0], 0.5, layout.nestPos[2]],
+        [1.0, 0.82, 0.34],
+        [1.0, 0.48, 0.78],
+        0.25,
+        0.92,
         t + 1.2
       );
-    } else {
-      // Gentle living ambient scent curl toward the nest
-      this._drawAuroraRibbon(
-        [layout.nestPos[0], 0.38, layout.nestPos[2] + 0.4],
-        [wx, 1.9, -3.5],
-        neonA,
-        [1.0, 0.85, 0.45],
-        0.15,
-        0.48 + 0.3 * vision,
-        t * 0.8
-      );
     }
+    // Always curl a majestic northern-lights ribbon from the nest up toward the cathedral window!
+    this._drawAuroraRibbon(
+      [layout.nestPos[0], 0.36, layout.nestPos[2] + 0.35],
+      [wx + 0.25, 1.95, -3.55],
+      [1.0, 0.78, 0.38],
+      neonA,
+      0.28,
+      0.52 + 0.36 * vision,
+      t * 0.85
+    );
+    this._drawAuroraRibbon(
+      [sim.player.pos[0], 0.26, sim.player.pos[2]],
+      [layout.nestPos[0], 0.42, layout.nestPos[2] + 0.4],
+      neonB,
+      [0.86, 0.58, 1.0],
+      0.16,
+      0.34 + 0.45 * vision,
+      t * 0.7 + 2.4
+    );
 
     // --- 3. VOLUMETRIC WINDOW LIGHT SHAFTS ---
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
     gl.useProgram(this.shaftProg.program);
     gl.uniformMatrix4fv(this.shaftProg.u.uProjView, false, this.projView);
     gl.uniform1f(this.shaftProg.u.uTime, t);
     gl.uniform3fv(this.shaftProg.u.uColor, isNeon ? neonA : sunCol);
-    gl.uniform1f(this.shaftProg.u.uOpacity, (isNeon ? 0.08 : 0.14) * (1.0 - vision * 0.6));
+    gl.uniform1f(this.shaftProg.u.uOpacity, (isNeon ? 0.13 : 0.22) * (1.0 - vision * 0.52));
     gl.bindVertexArray(this.meshes.quad.vao);
     const shaftTransforms = [
-      m4Simple(wx - 0.55, 1.65, -2.15, -0.58, 0.28, -0.22, 1.45, 4.6, 1),
-      m4Simple(wx + 0.38, 1.55, -1.85, -0.54, 0.12, -0.18, 1.65, 4.8, 1),
-      m4Simple(wx + 0.15, 1.45, -1.45, -0.62, -0.35, 0.24, 1.25, 4.2, 1),
+      m4Simple(wx - 0.65, 1.65, -2.15, -0.58, 0.28, -0.22, 1.95, 5.2, 1),
+      m4Simple(wx + 0.35, 1.55, -1.85, -0.54, 0.12, -0.18, 2.25, 5.4, 1),
+      m4Simple(wx + 0.15, 1.45, -1.45, -0.62, -0.35, 0.24, 1.75, 4.8, 1),
     ];
     for (const sm of shaftTransforms) {
       gl.uniformMatrix4fv(this.shaftProg.u.uModel, false, sm);
@@ -487,11 +495,15 @@ export class CarapaceRenderer {
     this._drawMesh(this.meshes.sphere, m4Simple(nx, 0.08, nz, 0, 0, 0, 1.55, 0.62, 1.38), {
       color: [0.15, 0.48, 0.24], colorB: [0.36, 0.72, 0.32], rough: 0.92,
     });
-    // Scalloped colorful vintage bottle cap roof!
-    const capA = roomMeta.id === 'alley' ? [0.85, 0.22, 0.56] : [0.88, 0.31, 0.24];
+    // Scalloped colorful vintage bottle cap roof seated snugly onto the moss mound!
+    const capA = roomMeta.id === 'alley' ? [0.88, 0.22, 0.58] : [0.88, 0.31, 0.24];
     const capB = [0.96, 0.88, 0.72];
-    this._drawMesh(this.meshes.cap, m4Simple(nx, 0.28, nz, 0.08, 0.3, -0.05, 1.05, 1.15, 1.05), {
-      mode: 7, color: capA, colorB: capB, metal: 0.55, rough: 0.25,
+    this._drawMesh(this.meshes.cap, m4Simple(nx, 0.22, nz, 0.06, 0.28, -0.04, 1.08, 1.12, 1.08), {
+      mode: 7, color: capA, colorB: capB, metal: 0.55, rough: 0.24,
+    });
+    // Warm golden sanctuary floor spill halo right in front of the arch
+    this._drawMesh(this.meshes.plane, m4Simple(nx, 0.028, nz + 0.78, 0, 0, 0, 1.65, 1, 1.65), {
+      mode: 6, color: [1.0, 0.74, 0.28], opacity: 0.78, pattern: 0, depthWrite: false,
     });
     // Warm glowing nest doorway arch lantern
     const pulse = 0.88 + 0.14 * Math.sin(t * 4.2);
