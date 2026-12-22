@@ -3,158 +3,109 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CARAPACE — A Living Cathedral</title>
+  <title>CARAPACE — Level 01: The Shattered Nave</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <canvas id="world-canvas" aria-label="Interactive 3D CARAPACE cathedral world"></canvas>
+  <canvas id="world-canvas" aria-label="CARAPACE Level 01: The Shattered Nave"></canvas>
+  <div id="film-grain" class="film-grain raw" aria-hidden="true"></div>
+  <div class="film-vignette" aria-hidden="true"></div>
 
-  <!-- Full-bleed poetic launch veil -->
-  <div id="title-veil" class="title-veil">
-    <div class="title-card">
-      <div class="eyebrow">CARAPACE ENGINE · ORIGINAL BUILD</div>
+  <!-- Title Screen (Raw 1985 Film Credits Composition) -->
+  <section id="title-screen" class="title-screen">
+    <div class="title-inner">
+      <div class="film-stamp">LEVEL 01 · SANDBOX PHYSICS</div>
       <h1>CARAPACE</h1>
-      <p class="tagline">A jewel-toned cockroach life simulator — climb tiled cathedrals, read the air in glowing ribbons, and build a living colony beneath the bottle cap.</p>
-      <button id="enter-btn" class="enter-btn" type="button">Enter the Cathedral</button>
-      <div class="mini-hints">WASD Move &amp; Climb Walls · Shift Dash · Q Antennae Vision · E Chirp · F Scent Glyph</div>
+      <div class="subtitle">THE SHATTERED NAVE</div>
+      <p class="premise">
+        Born from the shattered rose window. Break through leaded glass walls, topple the choir slabs, catapult off the oak seesaw, and shatter the Reliquary Seal at the High Altar.
+      </p>
+      <div class="title-actions">
+        <button id="start-btn" class="brass-btn" type="button">PLAY LEVEL 01</button>
+        <div class="record-line">BEST RUN <span id="best-time">--</span></div>
+      </div>
+      <div class="title-keys">WASD MOVE · SPACE JUMP · SHIFT RAM · 2 CUBE · 3 ORB · 4 PULSE · ESC PAUSE</div>
     </div>
-  </div>
+  </section>
 
-  <!-- Minimal floating translucent HUD -->
+  <!-- Minimal In-Game HUD -->
   <div id="hud" class="hud">
     <div class="hud-top">
-      <div class="hud-group">
-        <button id="btn-room" class="glass-pill room-pill" type="button">
-          <span class="dot-glow"></span>
-          <span id="room-name">Emerald Kitchen</span>
-          <span class="pill-chevron">▾</span>
-        </button>
-        <div class="glass-pill stat-pill">
-          <span id="conn-dot" class="conn-dot"></span>
-          <span id="conn-label">local</span>
-        </div>
-        <div id="surface-chip" class="glass-pill subtle-pill">Cathedral Floor</div>
+      <div class="hud-block">
+        <span class="hud-lvl">01 · SHATTERED NAVE</span>
+        <span id="hud-slow" class="slow-tag">0.34× SLOW-MO</span>
       </div>
-
-      <div class="hud-group">
-        <div class="glass-pill meter-pill">
-          <div class="meter">
-            <span class="meter-label">Nest</span>
-            <div class="meter-bar"><div id="harmony-fill" class="meter-fill gold"></div></div>
-          </div>
-          <div class="meter">
-            <span class="meter-label">Spark</span>
-            <div class="meter-bar"><div id="energy-fill" class="meter-fill cyan"></div></div>
-          </div>
-          <div class="meter">
-            <span class="meter-label">Nectar</span>
-            <div class="meter-bar"><div id="hunger-fill" class="meter-fill coral"></div></div>
-          </div>
-        </div>
-        <div class="glass-pill count-pill">
-          <span class="count-num" id="crumbs-count">0</span><span class="count-lbl">fed</span>
-          <span class="sep">·</span>
-          <span class="count-num" id="treasure-count">0/8</span><span class="count-lbl">treasures</span>
-        </div>
+      <div class="hud-block hud-stats">
+        <span>TIME <b id="hud-timer">0.00s</b></span>
+        <span class="sep">|</span>
+        <span>SHATTERED <b id="hud-panes">0</b></span>
+        <span class="sep">|</span>
+        <span>KNOCKED <b id="hud-knocked">0</b></span>
+        <button id="btn-pause" class="pause-chip" type="button" title="Pause (Esc)">❚❚ PAUSE</button>
       </div>
     </div>
 
-    <div id="carry-pill" class="carry-pill">Carrying Lantern Crumb → Nest</div>
-    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <div id="flash-banner" class="flash-banner" aria-live="polite"></div>
 
     <div class="hud-bottom">
-      <div class="dock">
-        <button id="btn-vision" class="dock-btn" type="button" title="Toggle Antennae Vision (Q)">
-          <span class="key-cap">Q</span> Vision
-        </button>
-        <button id="btn-chirp" class="dock-btn" type="button" title="Sing / Rally Colony (E)">
-          <span class="key-cap">E</span> Chirp
-        </button>
-        <button id="btn-glyph" class="dock-btn" type="button" title="Paint Permanent Scent Glyph (F)">
-          <span class="key-cap">F</span> Glyph
-        </button>
-        <button id="btn-cam" class="dock-btn" type="button" title="Switch Camera View (C)">
-          <span class="key-cap">C</span> Camera
-        </button>
-        <span class="dock-sep"></span>
-        <button id="btn-shell" class="dock-btn accent" type="button">Shell Studio</button>
-        <button id="btn-nest" class="dock-btn" type="button">Nest &amp; Wall</button>
-        <button id="btn-audio" class="dock-btn active" type="button">Sound On</button>
+      <div class="tool-bar">
+        <button class="tool-slot active" data-tool="1" type="button"><span>1</span> RAM</button>
+        <button class="tool-slot" data-tool="2" type="button"><span>2</span> + CUBE</button>
+        <button class="tool-slot" data-tool="3" type="button"><span>3</span> + ORB</button>
+        <button class="tool-slot" data-tool="4" type="button"><span>4</span> SHATTER</button>
       </div>
+      <div class="hint-strip">SPACE JUMP · SHIFT DASH · T SLOW-MO · R RESET · DRAG ORBIT</div>
     </div>
   </div>
 
-  <!-- Shell Studio Overlay -->
-  <section id="shell-dialog" class="studio-overlay" aria-label="Shell Studio">
-    <div class="studio-panel">
-      <div class="studio-head">
-        <div>
-          <div class="studio-kicker">IRIDESCENT CRAFT</div>
-          <h2>Shell Studio</h2>
-        </div>
-        <button class="close-btn" type="button" data-close="shell-dialog">✕</button>
+  <!-- Real Pause Screen (Freezes Physics & Clock) -->
+  <section id="pause-screen" class="modal-screen" aria-label="Paused">
+    <div class="modal-plate">
+      <div class="film-stamp">SIMULATION FROZEN</div>
+      <h2>PAUSED</h2>
+      <div class="pause-stats">
+        <div><label>TIME</label><b id="pause-time">0.00s</b></div>
+        <div><label>PANES</label><b id="pause-panes">0</b></div>
+        <div><label>PROPS</label><b id="pause-props">0</b></div>
       </div>
-      <label class="field-label" for="roach-name-input">Name</label>
-      <input id="roach-name-input" class="text-input" type="text" maxlength="24" placeholder="Luma" />
 
-      <div class="field-label">Stained-Glass Presets</div>
-      <div id="preset-grid" class="preset-grid"></div>
+      <div class="pause-buttons">
+        <button id="btn-resume" class="brass-btn" type="button">RESUME</button>
+        <button id="btn-restart" class="iron-btn" type="button">RESTART LEVEL 01</button>
+        <button id="btn-quit" class="iron-btn ghost" type="button">QUIT TO TITLE</button>
+      </div>
 
-      <div class="slider-row">
-        <label for="hue-primary">Base Opal Hue</label>
-        <input id="hue-primary" type="range" min="0" max="1" step="0.01" />
-      </div>
-      <div class="slider-row">
-        <label for="hue-shift">Edge Reflection Shift</label>
-        <input id="hue-shift" type="range" min="0" max="1" step="0.01" />
-      </div>
-      <div class="slider-row">
-        <label for="glow-intensity">Biolume Glow</label>
-        <input id="glow-intensity" type="range" min="0.1" max="1" step="0.01" />
+      <div class="pause-toggles">
+        <label class="toggle-row">
+          <span>Slow-Mo Physics (0.34×) <small>[T]</small></span>
+          <input id="toggle-slowmo" type="checkbox" />
+        </label>
+        <label class="toggle-row">
+          <span>Raw 1985 35mm Film Grain</span>
+          <input id="toggle-film" type="checkbox" checked />
+        </label>
+        <label class="toggle-row">
+          <span>Cathedral Glass Audio</span>
+          <input id="toggle-audio" type="checkbox" checked />
+        </label>
       </div>
     </div>
   </section>
 
-  <!-- Nest & Memories Overlay -->
-  <section id="nest-dialog" class="studio-overlay" aria-label="Nest and Memories">
-    <div class="studio-panel">
-      <div class="studio-head">
-        <div>
-          <div class="studio-kicker">PERSISTENT COLONY MEMORY</div>
-          <h2>Bottle-Cap Nest &amp; Wall</h2>
-        </div>
-        <button class="close-btn" type="button" data-close="nest-dialog">✕</button>
+  <!-- Level Complete Screen -->
+  <section id="win-screen" class="modal-screen" aria-label="Level Complete">
+    <div class="modal-plate win">
+      <div class="film-stamp">ALTAR SEAL SHATTERED</div>
+      <h2>NAVE CLEARED</h2>
+      <div class="pause-stats four">
+        <div><label>TIME</label><b id="win-time">0.00s</b></div>
+        <div><label>SHATTERED</label><b id="win-panes">0</b></div>
+        <div><label>KNOCKED</label><b id="win-knocked">0</b></div>
+        <div><label>SPAWNED</label><b id="win-spawned">0</b></div>
       </div>
-      <div class="field-label">Crown Treasures</div>
-      <div id="nest-treasures" class="treasure-row"></div>
-
-      <div class="field-label">Memory Wall</div>
-      <form id="memory-form" class="memory-form">
-        <input id="memory-input" class="text-input" type="text" maxlength="160" placeholder="Leave a tiny note for the colony..." />
-        <button class="send-btn" type="submit">Pin</button>
-      </form>
-      <div id="memory-list" class="memory-list"></div>
-    </div>
-  </section>
-
-  <!-- Room Hopper & Weather Overlay -->
-  <section id="rooms-dialog" class="studio-overlay" aria-label="Cathedral Rooms">
-    <div class="studio-panel">
-      <div class="studio-head">
-        <div>
-          <div class="studio-kicker">LIVE MULTIPLAYER ROOMS</div>
-          <h2>Hop Cathedrals</h2>
-        </div>
-        <button class="close-btn" type="button" data-close="rooms-dialog">✕</button>
-      </div>
-      <div id="rooms-list" class="rooms-list"></div>
-
-      <div class="field-label">Sky &amp; Atmosphere Mood</div>
-      <div class="weather-row">
-        <button class="weather-btn" type="button" data-weather="sunrain">Sunlit Rain</button>
-        <button class="weather-btn" type="button" data-weather="golden">Golden Hour</button>
-        <button class="weather-btn" type="button" data-weather="neon">Neon Night</button>
-        <button class="weather-btn" type="button" data-weather="mist">Morning Mist</button>
+      <div class="pause-buttons">
+        <button id="win-sandbox" class="brass-btn" type="button">KEEP SANDBOXING</button>
+        <button id="win-replay" class="iron-btn" type="button">PLAY AGAIN</button>
       </div>
     </div>
   </section>

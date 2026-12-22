@@ -1,22 +1,9 @@
-// Hand-crafted WebGL2 GLSL shaders for CARAPACE Engine.
+// Raw 1985 ILM "Stained-Glass Knight" (Young Sherlock Holmes) GLSL Shaders for CARAPACE Engine.
+// Features screen-space flat facet normals (dFdx/dFdy), hammered black lead cames via Voronoi cells,
+// antique mouth-blown bubble distortion, harsh pinpoint Phong specular glints, backlit rose window,
+// jewel floor caustics, and deep crushed obsidian church lighting.
 
-const COMMON_LIGHT_PARAMS = `
-  uniform vec3 uCamPos;
-  uniform float uTime;
-  uniform float uVision;
-  uniform vec3 uSunDir;
-  uniform vec3 uSunColor;
-  uniform vec3 uNeonA;
-  uniform vec3 uNeonB;
-  uniform vec3 uAmbient;
-  uniform vec3 uFogColor;
-  uniform vec3 uNestPos;
-  uniform float uThreatActive;
-  uniform float uThreatX;
-  uniform vec4 uRipples[6]; // x, z, startTime, kind(0=chirp/cyan, 1=threat/coral, 2=crumb/gold)
-`;
-
-export const SURFACE_VS = `#version 300 es
+export const GLASS_VS = `#version 300 es
 precision highp float;
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNorm;
@@ -27,43 +14,47 @@ uniform mat4 uModel;
 uniform mat3 uNormalMat;
 
 out vec3 vWorldPos;
-out vec3 vWorldNorm;
+out vec3 vLocalPos;
+out vec3 vSmoothNorm;
 out vec2 vUv;
 
 void main() {
+  vLocalPos = aPos;
   vec4 wp = uModel * vec4(aPos, 1.0);
   vWorldPos = wp.xyz;
-  vWorldNorm = normalize(uNormalMat * aNorm);
+  vSmoothNorm = normalize(uNormalMat * aNorm);
   vUv = aUv;
   gl_Position = uProjView * wp;
 }
 `;
 
-export const SURFACE_FS = `#version 300 es
+export const GLASS_FS = `#version 300 es
 precision highp float;
 in vec3 vWorldPos;
-in vec3 vWorldNorm;
+in vec3 vLocalPos;
+in vec3 vSmoothNorm;
 in vec2 vUv;
 out vec4 fragColor;
 
-${COMMON_LIGHT_PARAMS}
-
+uniform vec3 uCamPos;
+uniform float uTime;
+uniform float uMode; // 0=stone floor, 1=stone wall/pillar, 2=STAINED GLASS (lead+Voronoi), 3=rose window, 4=wax candle/oak, 5=flame, 6=solid glass shard, 7=brass/lead metal
 uniform vec3 uColor;
 uniform vec3 uColorB;
-uniform vec3 uEmissive;
-uniform float uMetallic;
-uniform float uRoughness;
+uniform float uSeed;
 uniform float uOpacity;
-uniform float uMode; // 0=solid/wood, 1=floor tile, 2=wall tile, 3=iridescent shell, 4=honey puddle, 5=window glass, 6=glow glyph, 7=bottle cap, 8=emissive node
-uniform float uHuePrimary;
-uniform float uHueShift;
-uniform float uGlow;
-uniform float uPattern; // optional decorative seed
+uniform float uBacklight;
+uniform float uFilmRaw; // 0..1 film contrast intensity
+uniform vec3 uCandles[8]; // flickering wax candle light positions
+
+// Deterministic 2D & 3D hashes for raw cut-glass Voronoi mosaic
+vec2 hash22(vec2 p) {
+  p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
+  return fract(sin(p) * 43758.5453123);
+}
 
 float hash21(vec2 p) {
-  p = fract(p * vec2(123.34, 456.21));
-  p += dot(p, p + 45.32);
-  return fract(p.x * p.y);
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
 
 float noise(vec2 p) {
@@ -77,302 +68,240 @@ float noise(vec2 p) {
   );
 }
 
-vec3 hsv2rgb(vec3 c) {
-  vec4 K = vec4(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);
-  vec3 p = abs(fract(c.xxx + K.xyz) * 6.0 - K.www);
-  return c.z * mix(K.xxx, clamp(p - K.xxx, 0.0, 1.0), c.y);
+// Voronoi returning (edgeDist = f2 - f1, cellId, cellCenterX, cellCenterY)
+vec4 voronoi(vec2 p) {
+  vec2 n = floor(p);
+  vec2 f = fract(p);
+  float d1 = 8.0;
+  float d2 = 8.0;
+  vec2 bestId = vec2(0.0);
+  vec2 bestR = vec2(0.0);
+
+  for (int j = -1; j <= 1; j++) {
+    for (int i = -1; i <= 1; i++) {
+      vec2 g = vec2(float(i), float(j));
+      vec2 o = hash22(n + g);
+      vec2 r = g + (0.12 + 0.76 * o) - f;
+      float d = dot(r, r);
+      if (d < d1) {
+        d2 = d1;
+        d1 = d;
+        bestId = n + g;
+        bestR = r;
+      } else if (d < d2) {
+        d2 = d;
+      }
+    }
+  }
+  return vec4(sqrt(d2) - sqrt(d1), hash21(bestId), bestR.x, bestR.y);
 }
 
-vec3 spectral(float t, float hueBase, float hueShift) {
-  float h = fract(mix(hueBase, hueShift, smoothstep(0.0, 1.0, t)) + sin(t * 6.28318) * 0.08);
-  return hsv2rgb(vec3(h, 0.84, 0.92));
+// Exact 1985 Young Sherlock Holmes medieval cathedral glass palette!
+vec3 cathedralGlass(float id) {
+  float k = fract(id * 1.6180339);
+  if (k < 0.21) return vec3(0.86, 0.07, 0.14); // Blood ruby
+  if (k < 0.42) return vec3(0.08, 0.26, 0.86); // Cobalt sapphire
+  if (k < 0.60) return vec3(0.95, 0.60, 0.06); // Antique amber gold
+  if (k < 0.76) return vec3(0.06, 0.56, 0.26); // Cathedral emerald
+  if (k < 0.89) return vec3(0.46, 0.10, 0.74); // Royal amethyst
+  return vec3(0.88, 0.83, 0.66);               // Warm bone alabaster
 }
 
 void main() {
-  vec3 N = normalize(vWorldNorm);
+  // Razor-sharp uncut 1985 flat polygon normal!
+  vec3 flatN = normalize(cross(dFdx(vWorldPos), dFdy(vWorldPos)));
+  if (length(flatN) < 0.01) flatN = normalize(vSmoothNorm);
+  if (!gl_FrontFacing) flatN = -flatN;
   vec3 V = normalize(uCamPos - vWorldPos);
-  float NdotV = max(dot(N, V), 0.0);
+  if (dot(flatN, V) < 0.0) flatN = -flatN;
 
-  // Special mode 5: Towering rain-streaked gothic window sky
-  if (uMode > 4.5 && uMode < 5.5) {
-    vec2 uv = vUv;
-    vec3 skyBot = mix(uNeonA * 0.85 + vec3(0.18, 0.12, 0.12), vec3(0.12, 0.16, 0.35), uVision * 0.65);
-    vec3 skyMid = mix(uSunColor * 0.95, uNeonB * 0.65, 0.35 + 0.3 * sin(uTime * 0.1));
-    vec3 skyTop = mix(vec3(0.18, 0.34, 0.52), vec3(0.09, 0.13, 0.28), uVision * 0.6);
-    vec3 col = mix(skyBot, skyMid, smoothstep(0.0, 0.52, uv.y));
-    col = mix(col, skyTop, smoothstep(0.45, 1.0, uv.y));
-
-    // Abstract luminous neon bokeh outside window
-    float b1 = exp(-length((uv - vec2(0.24, 0.32)) * vec2(4.2, 2.8)) * 2.5);
-    float b2 = exp(-length((uv - vec2(0.76, 0.42)) * vec2(3.8, 3.0)) * 2.5);
-    float b3 = exp(-length((uv - vec2(0.50, 0.68)) * vec2(3.0, 3.2)) * 2.2);
-    col += uNeonA * b1 * 0.85 + uNeonB * b2 * 0.92 + uSunColor * b3 * 0.55;
-
-    // Animated rain droplets sliding down window panes
-    vec2 rUv = vec2(uv.x * 26.0, uv.y * 8.0 + uTime * 1.45);
-    vec2 cell = floor(rUv);
-    vec2 f = fract(rUv) - 0.5;
-    float rnd = hash21(cell);
-    float streak = smoothstep(0.08, 0.0, abs(f.x - (rnd - 0.5) * 0.4)) *
-                   smoothstep(0.48, -0.45, f.y) * step(0.62, rnd);
-    col += vec3(0.95, 0.97, 1.0) * streak * 0.55;
-
-    // Soft glass frame sheen
-    float sheen = smoothstep(0.0, 0.4, uv.y) * 0.15;
-    col += vec3(sheen);
-    fragColor = vec4(col * 1.15, uOpacity);
-    return;
-  }
-
-  // Special mode 6: Luminous scent glyph on floor/wall
-  if (uMode > 5.5 && uMode < 6.5) {
+  // Backlit Rose Window (towering stained-glass masterpiece with missing shattered black holes!)
+  if (uMode > 2.5 && uMode < 3.5) {
     vec2 c = vUv * 2.0 - 1.0;
     float r = length(c);
-    float angle = atan(c.y, c.x);
-    float petals = 0.5 + 0.5 * cos(angle * (3.0 + floor(uPattern)) + uTime * 1.4);
-    float ring = smoothstep(0.78, 0.56, r) - smoothstep(0.52, 0.38, r);
-    float core = smoothstep(0.28, 0.0, r) * (0.65 + 0.35 * sin(uTime * 3.0 + uPattern));
-    float alpha = clamp((ring * (0.55 + 0.45 * petals) + core) * (0.65 + 0.45 * uVision), 0.0, 1.0);
-    if (alpha < 0.04) discard;
-    fragColor = vec4(uColor * (1.25 + uVision * 0.8), alpha * uOpacity);
+    if (r > 1.0) discard;
+    float ang = atan(c.y, c.x);
+
+    // Thick medieval stone/lead outer ring & 12 gothic spokes
+    float spoke = abs(sin(ang * 6.0));
+    float rings = min(abs(r - 0.34), min(abs(r - 0.68), abs(r - 0.94)));
+    float leadMask = 1.0 - smoothstep(0.025, 0.045, min(rings, spoke * r * 0.62));
+
+    vec4 cell = voronoi(c * 5.8 + 3.1);
+    float paneLead = 1.0 - smoothstep(0.04, 0.09, cell.x);
+    vec3 col = cathedralGlass(cell.y);
+
+    // Jagged shattered holes where the Stained-Glass Cockroach burst free!
+    float hole1 = step(length(c - vec2(0.0, -0.45)), 0.24 + 0.06 * sin(ang * 9.0));
+    float hole2 = step(length(c - vec2(0.28, -0.18)), 0.14 + 0.04 * cos(ang * 13.0));
+    float hole3 = step(length(c - vec2(-0.34, -0.30)), 0.12);
+    float shattered = clamp(hole1 + hole2 + hole3, 0.0, 1.0);
+
+    // Backlit antique hand-blown ripple texture
+    float ripple = 0.78 + 0.28 * noise(c * 14.0 + uSeed);
+    vec3 glassLit = col * ripple * (1.28 + 0.35 * (1.0 - r));
+    vec3 frameCol = vec3(0.02, 0.02, 0.03);
+    vec3 finalCol = mix(glassLit, frameCol, clamp(leadMask + paneLead, 0.0, 1.0));
+    if (shattered > 0.5 && leadMask < 0.5) {
+      finalCol = vec3(0.015, 0.022, 0.045); // dark night sky visible through broken glass hole!
+    }
+    fragColor = vec4(finalCol, 1.0);
     return;
   }
 
-  // Special mode 8: Emissive crumb/lantern/treasure crystal
-  if (uMode > 7.5 && uMode < 8.5) {
-    float fres = pow(1.0 - NdotV, 2.2);
-    vec3 L = normalize(uSunDir);
-    float spec = pow(max(dot(reflect(-L, N), V), 0.0), 28.0);
-    float pulse = 0.85 + 0.25 * sin(uTime * 3.2 + uPattern * 4.0);
-    vec3 col = uColor * (0.75 + 0.45 * max(dot(N, L), 0.0)) + uEmissive * (0.85 * pulse + uVision * 0.55);
-    col += vec3(1.0, 0.96, 0.88) * spec * 0.9 + uColor * fres * 0.65;
-    fragColor = vec4(col, uOpacity);
+  // Flickering candle flame
+  if (uMode > 4.5 && uMode < 5.5) {
+    float f = 0.85 + 0.3 * sin(uTime * 19.0 + uSeed * 7.0);
+    vec3 col = mix(vec3(1.0, 0.42, 0.05), vec3(1.0, 0.94, 0.62), vUv.y) * 1.65 * f;
+    fragColor = vec4(col, 1.0);
     return;
   }
 
+  vec3 N = flatN;
   vec3 albedo = uColor;
-  float rough = uRoughness;
-  float metal = uMetallic;
-  vec3 emiss = uEmissive;
+  float specPow = 24.0;
+  float specStr = 0.25;
+  vec3 emiss = vec3(0.0);
+  float isLead = 0.0;
 
-  // Floor ceramic emerald + terracotta cathedral tiles (mode 1)
-  if (uMode > 0.5 && uMode < 1.5) {
-    vec2 tileUv = vWorldPos.xz * 1.15;
-    vec2 tileId = floor(tileUv);
-    vec2 tf = fract(tileUv);
-    float grout = 1.0 - (smoothstep(0.0, 0.045, tf.x) * smoothstep(1.0, 0.955, tf.x) *
-                         smoothstep(0.0, 0.045, tf.y) * smoothstep(1.0, 0.955, tf.y));
-    float rnd = hash21(tileId);
-    vec3 tileCol = mix(uColor, uColorB, smoothstep(0.15, 0.85, rnd));
-    // Occasional painterly terracotta/warm accent tiles
-    float warmMask = step(0.73, hash21(tileId + 9.2));
-    tileCol = mix(tileCol, uEmissive, warmMask * 0.82);
+  // Mode 0: Wet cold cathedral stone flagstones + stained-glass floor caustics!
+  if (uMode < 0.5) {
+    vec2 gUv = vWorldPos.xz * 0.72;
+    vec2 tid = floor(gUv);
+    vec2 tf = fract(gUv);
+    float mortar = 1.0 - (smoothstep(0.0, 0.05, tf.x) * smoothstep(1.0, 0.95, tf.x) *
+                          smoothstep(0.0, 0.05, tf.y) * smoothstep(1.0, 0.95, tf.y));
+    float stoneGrain = noise(vWorldPos.xz * 3.8) * 0.5 + noise(vWorldPos.xz * 12.0) * 0.5;
+    float tileTone = hash21(tid) * 0.36;
+    albedo = mix(vec3(0.09, 0.085, 0.105), vec3(0.18, 0.165, 0.175), stoneGrain * 0.7 + tileTone);
+    albedo = mix(albedo, vec3(0.025, 0.022, 0.03), mortar);
+    specPow = 42.0;
+    specStr = mix(0.45, 0.05, mortar);
 
-    // Subtle organic glaze variation + rain sheen
-    float glaze = noise(vWorldPos.xz * 2.8) * 0.14;
-    float edgeBevel = smoothstep(0.03, 0.16, min(min(tf.x, 1.0 - tf.x), min(tf.y, 1.0 - tf.y)));
-    albedo = mix(tileCol * (0.9 + glaze + 0.12 * edgeBevel), tileCol * 0.24, grout);
-    rough = mix(0.18 + 0.18 * noise(vWorldPos.xz * 1.7 + 3.1), 0.85, grout);
-    metal = mix(0.14, 0.0, grout);
-    emiss = vec3(0.0);
-
-    // Faint glowing bioluminescent grout veins in Antennae Vision!
-    if (uVision > 0.01) {
-      float vein = grout * uVision * (0.5 + 0.5 * sin(vWorldPos.x * 1.5 + vWorldPos.z * 1.2 - uTime * 2.2));
-      emiss += uNeonB * vein * 0.55;
-    }
-
-    // Concentric wet floor ripples (chirps, raindrops, shadow footsteps)
-    for (int i = 0; i < 6; i++) {
-      vec4 rp = uRipples[i];
-      if (rp.z <= 0.0) continue;
-      float age = uTime - rp.z;
-      if (age < 0.0 || age > 3.2) continue;
-      float dist = length(vWorldPos.xz - rp.xy);
-      float rad = age * (rp.w > 0.5 && rp.w < 1.5 ? 2.6 : 1.9);
-      float wave = exp(-abs(dist - rad) * 9.0) * (1.0 - age / 3.2);
-      float wave2 = exp(-abs(dist - rad + 0.34) * 11.0) * (1.0 - age / 3.2) * 0.55;
-      vec3 rCol = rp.w > 1.5 ? vec3(1.0, 0.82, 0.35) : (rp.w > 0.5 ? vec3(1.0, 0.36, 0.52) : uNeonB);
-      emiss += rCol * (wave + wave2) * (0.7 + 0.7 * uVision);
+    // Harsh jewel-colored stained-glass caustics slammed onto wet nave flagstones from the rose window!
+    vec2 proj = vec2(vWorldPos.x * 0.22, (vWorldPos.z + 5.5) * 0.14);
+    float beamEnv = smoothstep(1.25, 0.25, abs(vWorldPos.x)) * smoothstep(-10.8, -5.5, vWorldPos.z) * smoothstep(5.8, -0.5, vWorldPos.z);
+    if (beamEnv > 0.02) {
+      vec4 c = voronoi(proj * 8.5 + vec2(0.4, 1.2));
+      float cLead = smoothstep(0.05, 0.14, c.x);
+      vec3 caustic = cathedralGlass(c.y);
+      emiss += caustic * cLead * beamEnv * 0.36;
     }
   }
-  // Wall tile backsplash (mode 2)
-  else if (uMode > 1.5 && uMode < 2.5) {
-    vec2 wUv = vec2((vWorldPos.x + vWorldPos.z) * 1.65, vWorldPos.y * 2.3);
+  // Mode 1: Dark gothic limestone walls & pillars
+  else if (uMode > 0.5 && uMode < 1.5) {
+    vec2 wUv = vec2((vWorldPos.x + vWorldPos.z) * 0.65, vWorldPos.y * 1.15);
     vec2 row = floor(wUv);
     wUv.x += mod(row.y, 2.0) * 0.5;
-    vec2 tid = floor(wUv);
     vec2 tf = fract(wUv);
-    float grout = 1.0 - (smoothstep(0.0, 0.055, tf.x) * smoothstep(1.0, 0.945, tf.x) *
-                         smoothstep(0.0, 0.075, tf.y) * smoothstep(1.0, 0.925, tf.y));
-    float rnd = hash21(tid);
-    vec3 wCol = mix(uColor, uColorB, rnd * 0.85);
-    float warmStripe = smoothstep(0.45, 0.5, sin(vWorldPos.y * 3.1));
-    wCol = mix(wCol, uColorB * 1.15, warmStripe * 0.14);
-    albedo = mix(wCol, wCol * 0.28, grout);
-    rough = mix(0.24, 0.88, grout);
-    metal = 0.08;
-    emiss = uNeonB * grout * uVision * 0.28;
+    float mortar = 1.0 - (smoothstep(0.0, 0.06, tf.x) * smoothstep(1.0, 0.94, tf.x) *
+                          smoothstep(0.0, 0.07, tf.y) * smoothstep(1.0, 0.93, tf.y));
+    float gr = noise(wUv * 5.0 + uSeed);
+    albedo = mix(vec3(0.075, 0.072, 0.09), vec3(0.15, 0.135, 0.14), gr * 0.8 + hash21(floor(wUv)) * 0.2);
+    albedo = mix(albedo, vec3(0.02, 0.02, 0.025), mortar);
+    specPow = 18.0;
+    specStr = 0.18;
   }
-  // Iridescent stained-glass carapace shader (mode 3) — THE STAR!
-  else if (uMode > 2.5 && uMode < 3.5) {
-    float thinFilm = 1.0 - NdotV;
-    float shift = thinFilm * 1.25 + 0.22 * sin(vWorldPos.x * 7.0 + vWorldPos.z * 7.0 + uTime * 0.8);
-    vec3 irid = spectral(clamp(shift, 0.0, 1.0), uHuePrimary, uHueShift);
-    vec3 coreCol = hsv2rgb(vec3(uHuePrimary, 0.68, 0.42));
-    // Subtle iridescent geometric rib lines along wing length
-    float rib = 0.5 + 0.5 * sin(vUv.x * 16.0);
-    albedo = mix(coreCol, irid, 0.58 + 0.34 * thinFilm);
-    albedo *= 0.88 + 0.16 * rib;
-    rough = 0.11;
-    metal = 0.62;
-    emiss = irid * (uGlow * 0.22 + thinFilm * 0.38 * uGlow + uVision * 0.42);
+  // Mode 2: RAW 1985 STAINED-GLASS MOSAIC (THE HERO — Cockroach, Glass Panes, Cubes, Dominoes, Altar Seal!)
+  else if (uMode > 1.5 && uMode < 2.5) {
+    // Use local-space projection so the mosaic stays glued to moving, tumbling glass bodies!
+    vec2 proj = (abs(N.y) > 0.65 ? vLocalPos.xz : (abs(N.x) > 0.65 ? vLocalPos.zy : vLocalPos.xy)) * 4.8 + uSeed * 3.17;
+    vec4 cell = voronoi(proj);
+    float leadWidth = 0.095;
+    isLead = 1.0 - smoothstep(leadWidth * 0.55, leadWidth * 1.15, cell.x);
+
+    vec3 glassCol = cathedralGlass(cell.y + uSeed * 0.17);
+    // Antique mouth-blown glass bubbles & wavy thickness distortion
+    float bubble = noise(proj * 7.5 + cell.y * 11.0);
+    glassCol *= 0.82 + 0.34 * bubble;
+
+    // Slight facet-normal tilt per glass shard so each pane catches its own blinding 1985 CGI glint!
+    vec3 shardJitter = normalize(vec3(
+      sin(cell.y * 41.2) * 0.26,
+      cos(cell.y * 27.8) * 0.22,
+      sin(cell.y * 63.1) * 0.26
+    ));
+    N = normalize(flatN + shardJitter * (1.0 - isLead));
+
+    // Raised hammered black lead solder frame between every shard!
+    vec3 leadCol = vec3(0.032, 0.032, 0.038);
+    albedo = mix(glassCol, leadCol, isLead);
+    specPow = mix(92.0, 26.0, isLead);
+    specStr = mix(1.45, 0.42, isLead);
+
+    // Internal backlit cathedral transmission — glows like glass held straight against moonlight!
+    float fres = pow(1.0 - max(dot(N, V), 0.0), 1.85);
+    emiss += glassCol * (1.0 - isLead) * (uBacklight * 0.62 + fres * 0.58);
   }
-  // Mirror Honey Puddle (mode 4) — glossy liquid gold reflecting neon & rain sky!
+  // Mode 4: Aged dark church oak pews / seesaw / wax
   else if (uMode > 3.5 && uMode < 4.5) {
-    float rad = length(vUv - 0.5) * 2.0;
-    float w1 = sin(vWorldPos.x * 12.0 + uTime * 2.5) * cos(vWorldPos.z * 9.5 - uTime * 2.0) * 0.08;
-    float w2 = sin(vWorldPos.x * 24.0 - uTime * 3.1) * 0.03;
-    N = normalize(vec3(w1 + w2, 1.0, w1 * 0.85 - w2));
-    float fres = pow(1.0 - max(dot(N, V), 0.0), 2.1);
-    vec3 skyMirror = mix(uNeonA, uNeonB, smoothstep(-0.8, 1.8, vWorldPos.x + sin(uTime * 0.4) * 0.4));
-    vec3 goldCore = mix(uColor * 0.55, uColorB * 1.15, smoothstep(0.95, 0.15, rad));
-    float specHi = pow(max(dot(reflect(-normalize(uSunDir), N), V), 0.0), 42.0);
-    albedo = mix(goldCore, skyMirror, fres * 0.65 + 0.18);
-    rough = 0.04;
-    metal = 0.55;
-    emiss = goldCore * 0.36 + skyMirror * fres * 0.52 + uSunColor * specHi * 1.4;
+    float grain = noise(vec2(vWorldPos.x * 2.5, vWorldPos.z * 9.0) + uSeed);
+    albedo = mix(uColor, uColorB, grain * 0.65);
+    specPow = 18.0;
+    specStr = 0.22;
   }
-  // Bottle cap scalloped sheen (mode 7)
-  else if (uMode > 6.5 && uMode < 7.5) {
-    float angle = atan(vUv.y - 0.5, vUv.x - 0.5);
-    float rad = length(vUv - 0.5);
-    float stripe = step(0.0, sin(angle * 10.0)) * step(0.28, rad);
-    albedo = mix(uColor, uColorB, stripe * 0.85);
-    rough = 0.26;
-    metal = 0.58;
+  // Mode 6: Loose shattered glass shards spinning through the air!
+  else if (uMode > 5.5 && uMode < 6.5) {
+    albedo = uColor;
+    specPow = 110.0;
+    specStr = 1.65;
+    emiss = uColor * 0.72;
   }
-  // General wood / brass / moss / ceramic subtle world-grain variation
+  // Mode 7: Hammered brass / lead censer orbs & iron bands
   else {
-    float g = noise(vWorldPos.xz * 4.5 + vWorldPos.y * 6.0);
-    albedo = mix(uColor, uColorB, g * 0.38);
+    float roughVar = noise(vLocalPos.xy * 11.0 + uSeed);
+    albedo = mix(uColor, uColorB, roughVar * 0.45);
+    specPow = 78.0;
+    specStr = 1.3;
+    emiss = uColor * 0.14;
   }
 
-  // Lighting: Directional Sun + Dual Neon Rim Lights + Warm Nest Lantern
-  vec3 Lsun = normalize(uSunDir);
-  float diffSun = max(dot(N, Lsun), 0.0);
-  vec3 Hsun = normalize(Lsun + V);
-  float specPow = mix(96.0, 8.0, rough * rough);
-  float specSun = pow(max(dot(N, Hsun), 0.0), specPow) * (0.25 + 0.85 * metal + (1.0 - rough) * 0.65);
+  // Lighting: Harsh cool moonlight slamming through the rear Rose Window + warm flickering taper candles!
+  vec3 Lmoon = normalize(vec3(0.18, 0.52, -0.83));
+  float diffM = max(dot(N, Lmoon), 0.0);
+  float specM = pow(max(dot(reflect(-Lmoon, N), V), 0.0), specPow) * specStr;
 
-  // Left pink/coral neon light & right cyan neon light (Stray cathedral atmosphere!)
-  vec3 neonPosA = vec3(-3.8, 2.2, -3.5);
-  vec3 toA = neonPosA - vWorldPos;
-  float distA = length(toA);
-  vec3 LA = toA / max(distA, 0.001);
-  float attA = 1.0 / (1.0 + distA * distA * 0.085);
-  float diffA = max(dot(N, LA), 0.0);
-  float specA = pow(max(dot(N, normalize(LA + V)), 0.0), specPow * 0.7) * (1.0 - rough * 0.75);
+  // Front dramatic cold fill key so the cockroach's glass shards sparkle toward the camera!
+  vec3 Lkey = normalize(vec3(-0.35, 0.68, 0.65));
+  float diffK = max(dot(N, Lkey), 0.0);
+  float specK = pow(max(dot(reflect(-Lkey, N), V), 0.0), specPow) * specStr * 0.9;
 
-  vec3 neonPosB = vec3(3.6, 2.1, -3.2);
-  vec3 toB = neonPosB - vWorldPos;
-  float distB = length(toB);
-  vec3 LB = toB / max(distB, 0.001);
-  float attB = 1.0 / (1.0 + distB * distB * 0.09);
-  float diffB = max(dot(N, LB), 0.0);
-  float specB = pow(max(dot(N, normalize(LB + V)), 0.0), specPow * 0.7) * (1.0 - rough * 0.75);
+  vec3 col = albedo * (vec3(0.055, 0.06, 0.095) + vec3(0.45, 0.56, 0.92) * diffM * 0.92 + vec3(0.55, 0.6, 0.78) * diffK * 0.65);
+  col += vec3(0.95, 0.97, 1.0) * (specM + specK);
 
-  // Warm lantern glow pulsing inside the bottle-cap nest!
-  vec3 nestLightPos = uNestPos + vec3(0.0, 0.34, 0.25);
-  vec3 toN = nestLightPos - vWorldPos;
-  float distN = length(toN);
-  vec3 LN = toN / max(distN, 0.001);
-  float flicker = 0.92 + 0.08 * sin(uTime * 5.1) + 0.04 * cos(uTime * 8.3);
-  float attN = (1.65 * flicker) / (1.0 + distN * distN * 0.55);
-  float diffN = max(dot(N, LN), 0.0);
-  vec3 nestCol = vec3(1.0, 0.72, 0.30);
+  // Dynamic flickering church candles
+  for (int i = 0; i < 8; i++) {
+    vec3 cp = uCandles[i];
+    vec3 toC = cp - vWorldPos;
+    float d = length(toC);
+    vec3 LC = toC / max(d, 0.001);
+    float flicker = 0.88 + 0.16 * sin(uTime * 11.0 + float(i) * 3.7) + 0.08 * cos(uTime * 17.0 + float(i));
+    float att = (1.55 * flicker) / (1.0 + d * d * 0.42);
+    float diffC = max(dot(N, LC), 0.0);
+    float specC = pow(max(dot(reflect(-LC, N), V), 0.0), specPow * 0.8) * specStr * 0.65;
+    vec3 cCol = vec3(1.0, 0.56, 0.18);
+    col += albedo * cCol * diffC * att + cCol * specC * att * 0.55;
+  }
 
-  // Soft sunlit diagonal pool painted right onto the center floor
-  float beam = exp(-pow((vWorldPos.x - 0.1 + (vWorldPos.z + 1.2) * 0.28) * 0.62, 2.0)) *
-               smoothstep(4.2, -3.8, vWorldPos.z) * (1.0 - uVision * 0.85);
-  float floorMask = step(0.85, N.y) * step(vWorldPos.y, 0.15);
-
-  vec3 col = albedo * (uAmbient + uSunColor * diffSun * 0.82 * (1.0 - uVision * 0.68));
-  col += albedo * (uNeonA * diffA * attA * 0.78 + uNeonB * diffB * attB * 0.82);
-  col += albedo * nestCol * diffN * attN;
-  col += uSunColor * specSun * (0.65 - uVision * 0.45);
-  col += (uNeonA * specA * attA + uNeonB * specB * attB) * 0.85;
-  col += uSunColor * albedo * beam * floorMask * 0.52;
   col += emiss;
 
-  // Dramatic playful Shadow Threat sweep (broom/cat shadow bar crossing floor!)
-  if (uThreatActive > 0.01) {
-    float band = exp(-pow((vWorldPos.x - uThreatX) * 1.15, 2.0));
-    float lowMask = smoothstep(1.6, 0.1, vWorldPos.y);
-    col = mix(col, col * 0.28 + vec3(0.45, 0.08, 0.2) * uVision * 0.9, band * lowMask * uThreatActive);
-    float edgeGlow = exp(-pow((abs(vWorldPos.x - uThreatX) - 0.75) * 6.0, 2.0));
-    col += vec3(1.0, 0.32, 0.46) * edgeGlow * lowMask * uThreatActive * (0.35 + 0.65 * uVision);
+  // Razor-sharp moonlight rim for iconic 1985 optical-composite cutout pop
+  float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0);
+  if (uMode > 1.5 && uMode < 2.5) {
+    col += vec3(0.82, 0.9, 1.0) * rim * (0.45 - isLead * 0.25);
   }
 
-  // Rim light for crisp jewel-like silhouette readability
-  float rim = pow(1.0 - NdotV, 3.2);
-  col += mix(uNeonB, uSunColor, 0.35) * rim * (0.14 + 0.3 * uVision);
+  // Deep crushed obsidian nave fog (NO milky teal wash!)
+  float dist = length(uCamPos - vWorldPos);
+  float fogAmt = smoothstep(8.5, 25.0, dist);
+  col = mix(col, vec3(0.02, 0.018, 0.032), fogAmt * 0.72);
 
-  // Subtle Antennae Vision indigo dream tint
-  vec3 visionTint = mix(vec3(1.0), vec3(0.58, 0.64, 1.0), uVision * 0.45);
-  if (uMode < 2.5 || uMode > 3.5) {
-    col *= visionTint;
-  }
-
-  // Atmospheric perspective fog
-  float fogDist = length(uCamPos - vWorldPos);
-  float fogAmt = smoothstep(7.5, 21.0, fogDist);
-  vec3 fogTarget = mix(uFogColor, vec3(0.06, 0.08, 0.22), uVision * 0.7);
-  col = mix(col, fogTarget, fogAmt * 0.62);
-
-  // Soft tone-mapping curve so highlights stay luminous & painterly
+  // Raw 1985 film contrast curve & crisp highlights
   col = max(col, vec3(0.0));
-  col = col / (col + vec3(0.95));
-  col = pow(col, vec3(0.92));
+  col = col / (col + vec3(0.78));
+  col = pow(col, vec3(mix(0.95, 1.08, uFilmRaw)));
 
   fragColor = vec4(col, uOpacity);
-}
-`;
-
-export const RIBBON_VS = `#version 300 es
-precision highp float;
-layout(location = 0) in vec3 aPos;
-layout(location = 1) in vec2 aUv;
-
-uniform mat4 uProjView;
-out vec2 vUv;
-
-void main() {
-  vUv = aUv;
-  gl_Position = uProjView * vec4(aPos, 1.0);
-}
-`;
-
-export const RIBBON_FS = `#version 300 es
-precision highp float;
-in vec2 vUv;
-out vec4 fragColor;
-
-uniform float uTime;
-uniform float uVision;
-uniform vec3 uColorA;
-uniform vec3 uColorB;
-uniform float uOpacity;
-
-void main() {
-  float edge = sin(vUv.y * 3.14159265);
-  float endFade = smoothstep(0.0, 0.10, vUv.x) * smoothstep(1.0, 0.88, vUv.x);
-  float flow = 0.62 + 0.38 * sin(vUv.x * 14.0 - uTime * 2.9 + vUv.y * 3.14);
-  float strand = 0.65 + 0.35 * sin(vUv.y * 12.0 + vUv.x * 6.0 - uTime * 1.8);
-  vec3 col = mix(uColorA, uColorB, vUv.x);
-  col = mix(col, vec3(1.0, 0.9, 0.68), pow(edge, 4.0) * 0.42);
-  float alpha = pow(edge, 1.35) * endFade * flow * strand * uOpacity * (0.68 + 0.75 * uVision);
-  fragColor = vec4(col * (1.35 + 0.65 * uVision), clamp(alpha, 0.0, 1.0));
 }
 `;
 
@@ -380,11 +309,9 @@ export const SHAFT_VS = `#version 300 es
 precision highp float;
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec2 aUv;
-
 uniform mat4 uProjView;
 uniform mat4 uModel;
 out vec2 vUv;
-
 void main() {
   vUv = aUv;
   gl_Position = uProjView * uModel * vec4(aPos, 1.0);
@@ -395,54 +322,37 @@ export const SHAFT_FS = `#version 300 es
 precision highp float;
 in vec2 vUv;
 out vec4 fragColor;
-
 uniform vec3 uColor;
 uniform float uOpacity;
-uniform float uTime;
-
 void main() {
-  float across = sin(vUv.x * 3.14159265);
-  float down = smoothstep(0.0, 0.25, vUv.y) * smoothstep(1.0, 0.1, vUv.y);
-  float shimmer = 0.88 + 0.12 * sin(vUv.x * 10.0 + uTime * 0.8);
-  float a = across * across * down * shimmer * uOpacity;
-  fragColor = vec4(uColor * 1.15, clamp(a, 0.0, 1.0));
+  float side = sin(vUv.x * 3.14159265);
+  float len = smoothstep(0.0, 0.16, vUv.y) * smoothstep(1.0, 0.06, vUv.y);
+  fragColor = vec4(uColor, side * side * len * uOpacity);
 }
 `;
 
-export const PARTICLE_VS = `#version 300 es
+export const SPARK_VS = `#version 300 es
 precision highp float;
 layout(location = 0) in vec3 aPos;
-layout(location = 1) in vec3 aColor;
-layout(location = 2) in float aSize;
-layout(location = 3) in float aAlpha;
-
+layout(location = 1) in float aAlpha;
 uniform mat4 uProjView;
 uniform float uPixelRatio;
-
-out vec3 vColor;
 out float vAlpha;
-
 void main() {
-  vColor = aColor;
   vAlpha = aAlpha;
   vec4 clip = uProjView * vec4(aPos, 1.0);
   gl_Position = clip;
-  float dist = max(clip.w, 0.6);
-  gl_PointSize = clamp((aSize * uPixelRatio * 220.0) / dist, 1.5, 44.0);
+  gl_PointSize = clamp((18.0 * uPixelRatio) / max(clip.w, 0.5), 1.5, 16.0);
 }
 `;
 
-export const PARTICLE_FS = `#version 300 es
+export const SPARK_FS = `#version 300 es
 precision highp float;
-in vec3 vColor;
 in float vAlpha;
 out vec4 fragColor;
-
 void main() {
-  vec2 c = gl_PointCoord - 0.5;
-  float d = length(c) * 2.0;
+  float d = length(gl_PointCoord - 0.5) * 2.0;
   if (d > 1.0) discard;
-  float soft = pow(1.0 - d, 2.2);
-  fragColor = vec4(vColor * 1.3, soft * vAlpha);
+  fragColor = vec4(1.0, 0.9, 0.65, pow(1.0 - d, 2.0) * vAlpha);
 }
 `;

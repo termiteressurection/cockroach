@@ -1,579 +1,265 @@
-// CARAPACE Entry Point — connects the custom WebGL2 engine, simulation, procedural audio,
-// live Node/SQLite/WebSocket backend, Stray-style macro camera, and minimal studio UI.
+// CARAPACE — Level 01: The Shattered Nave (Main Orchestrator, Input, Sandbox Tools & Pause Screen).
 
-import { CarapaceRenderer } from './renderer.js';
-import { CarapaceSim } from './sim.js';
-import { CarapaceAudio } from './audio.js';
-import { CarapaceNet } from './net.js';
-import { damp, damp3, clamp, hslToRgb } from './math.js';
+import { GlassRenderer } from './renderer.js';
+import { GlassPhysicsSim } from './physics.js';
+import { GlassAudio } from './audio.js';
+import { damp3, clamp } from './math.js';
+import { LEVEL_01 } from './level1.js';
 
 const canvas = document.getElementById('world-canvas');
-const renderer = new CarapaceRenderer(canvas);
-const audio = new CarapaceAudio();
+const renderer = new GlassRenderer(canvas);
+const audio = new GlassAudio();
 
-let roomMeta = {
-  id: 'kitchen',
-  name: 'Emerald Kitchen',
-  weather: 'sunrain',
-  colors: {
-    tileA: '#1d5e58', tileB: '#287166', tileWarm: '#9c5c43', grout: '#122c2a',
-    neonA: '#ff5fb4', neonB: '#48f0ff', sun: '#ffd89a', fog: '#1e353d',
-  },
-};
-let shellPresets = [];
-let allRooms = [];
-let onlineCount = 1;
-let gameEntered = false;
-let camMode = 0; // 0 = Macro Hero (Stray cam), 1 = Cathedral Vista, 2 = Orbital Showcase
-let camYaw = -0.35;
-let camPitch = 0.24;
-let camDist = 2.85;
-let camEye = [-1.9, 1.35, 3.85];
-let camTarget = [-0.5, 0.35, 0.9];
-let toastTimer = null;
+let mode = 'title'; // 'title' | 'playing' | 'paused' | 'won'
+let camYaw = 0.0;
+let camPitch = 0.34;
+let camDist = 5.4;
+let camEye = [0, 2.35, 9.2];
+let camTarget = [0, 0.9, -2.5];
+let bestRun = null;
 
-const input = { mx: 0, mz: 0, dash: false };
+const input = { mx: 0, mz: 0, jumpPressed: false, dashPressed: false };
 const keys = new Set();
 
-const sim = new CarapaceSim({
-  async onPickup(node) {
-    audio.playCollect(node.kind);
-    showToast(`Picked up ${node.label} — follow the golden aurora home!`);
+let sim = null;
+sim = new GlassPhysicsSim({
+  onClink(intensity) { audio.playClink(intensity); },
+  onJump() { audio.playJump(); },
+  onGlassDash() { audio.playDash(); },
+  onShatter(big) {
+    audio.playShatter(big);
+    if (!big) flashStatus('GLASS SHATTERED');
+  },
+  onReset() {
     updateHUD();
+  },
+  async onLevelComplete(stats) {
+    mode = 'won';
+    const winOverlay = document.getElementById('win-screen');
+    document.getElementById('win-time').textContent = `${stats.durationSec.toFixed(2)}s`;
+    document.getElementById('win-panes').textContent = String(stats.panesShattered);
+    document.getElementById('win-knocked').textContent = String(stats.propsKnocked);
+    document.getElementById('win-spawned').textContent = String(stats.spawnedCount);
+    winOverlay.classList.add('open');
     try {
-      const res = await net.collectNode(roomMeta.id, node.id, sim.player.name);
-      if (res.ok) {
-        sim.harmony = res.room.harmony;
-        sim.crumbsFed = res.room.crumbsFed;
-        node.active = 0;
-        if (res.unlockedTreasure && !sim.nestItems.some((i) => i.itemKey === res.unlockedTreasure.itemKey)) {
-          sim.nestItems.push(res.unlockedTreasure);
-          showToast(`New Nest Treasure: ${res.unlockedTreasure.label}!`);
-        }
-        if (res.memory) sim.memories.unshift(res.memory);
-        refreshMemoriesUI();
-        updateHUD();
+      const res = await fetch('/api/runs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ levelId: LEVEL_01.id, playerName: 'Glass Knight', ...stats }),
+      });
+      const data = await res.json();
+      if (data.runs?.[0]) {
+        bestRun = data.runs[0];
+        document.getElementById('best-time').textContent = `${bestRun.durationSec.toFixed(2)}s`;
       }
     } catch {
-      // Offline graceful fallback keeps local play silky
-      node.active = 0;
-    }
-  },
-  onDeliver(item) {
-    audio.playNestDeposit();
-    showToast(`Delivered ${item.label} to the bottle-cap sanctuary!`);
-    updateHUD();
-  },
-  onThreatStart() {
-    audio.playThreatRumble();
-    showToast('Heavy shadow sweeping! Duck inside the nest or climb the wall!');
-  },
-  onToast(msg) {
-    showToast(msg);
-  },
-});
-
-const net = new CarapaceNet({
-  onConnection(ok) {
-    const dot = document.getElementById('conn-dot');
-    const lbl = document.getElementById('conn-label');
-    if (dot) dot.classList.toggle('online', ok);
-    if (lbl) lbl.textContent = ok ? `${onlineCount} alive` : 'local';
-  },
-  onMessage(msg) {
-    if (msg.type === 'welcome' || msg.type === 'presence') {
-      onlineCount = msg.onlineCount || 1;
-      if (Array.isArray(msg.peers)) {
-        for (const p of msg.peers) sim.peers.set(p.clientId, p);
-      }
-      updateHUD();
-    } else if (msg.type === 'peer_state' && msg.peer) {
-      sim.peers.set(msg.peer.clientId, msg.peer);
-    } else if (msg.type === 'peer_left') {
-      sim.peers.delete(msg.clientId);
-      onlineCount = msg.onlineCount || 1;
-      updateHUD();
-    } else if (msg.type === 'node_collected') {
-      const n = sim.nodes.find((x) => x.id === msg.nodeId);
-      if (n) n.active = 0;
-      if (msg.room) {
-        sim.harmony = msg.room.harmony;
-        sim.crumbsFed = msg.room.crumbsFed;
-      }
-      if (msg.unlockedTreasure && !sim.nestItems.some((i) => i.itemKey === msg.unlockedTreasure.itemKey)) {
-        sim.nestItems.push(msg.unlockedTreasure);
-      }
-      if (msg.memory) sim.memories.unshift(msg.memory);
-      refreshMemoriesUI();
-      updateHUD();
-    } else if (msg.type === 'node_respawned' && msg.node) {
-      const existing = sim.nodes.find((x) => x.id === msg.node.id);
-      if (existing) existing.active = 1;
-    } else if (msg.type === 'glyph_added' && msg.glyph) {
-      if (!sim.glyphs.some((g) => g.id === msg.glyph.id)) {
-        sim.glyphs.push(msg.glyph);
-        sim.addRipple(msg.glyph.x, msg.glyph.z, 2);
-      }
-    } else if (msg.type === 'memory_added' && msg.memory) {
-      if (!sim.memories.some((m) => m.id === msg.memory.id)) {
-        sim.memories.unshift(msg.memory);
-        refreshMemoriesUI();
-      }
-    } else if (msg.type === 'weather_changed' && msg.room) {
-      roomMeta.weather = msg.room.weather;
-      sim.worldTime = msg.room.worldTime;
-      updateHUD();
-    } else if (msg.type === 'chirp') {
-      sim.addRipple(msg.x || 0, msg.z || 0, 0);
-      audio.playChirp(0.2);
-    } else if (msg.type === 'world_tick' && msg.clock) {
-      sim.worldTime = msg.clock.worldTime;
-      sim.harmony = msg.clock.harmony;
-      sim.crumbsFed = msg.clock.crumbsFed;
-      roomMeta.weather = msg.clock.weather;
+      // Offline fallback works seamlessly
     }
   },
 });
 
-// ---- Bootstrap backend & UI ----
-async function init() {
+async function loadRecords() {
   try {
-    const [profile, rooms, state] = await Promise.all([
-      net.fetchProfile(),
-      net.fetchRooms(),
-      net.fetchRoomState('kitchen'),
-    ]);
-    allRooms = rooms;
-    shellPresets = state.shellPresets || [];
-    roomMeta = state.room;
-    sim.applyProfile(profile);
-    sim.loadRoomState(state);
-    onlineCount = state.room.onlineCount || 1;
-    net.connectWS('kitchen');
-    populateShellStudio(profile);
-    populateRoomsList();
-    refreshMemoriesUI();
-    updateHUD();
-  } catch (err) {
-    console.warn('Backend unavailable, starting standalone local diorama:', err);
-    showToast('Running in local standalone mode');
-  }
-}
-
-async function switchRoom(roomId) {
-  try {
-    const state = await net.fetchRoomState(roomId);
-    roomMeta = state.room;
-    sim.loadRoomState(state);
-    net.connectWS(roomId);
-    populateRoomsList();
-    refreshMemoriesUI();
-    updateHUD();
-    closeOverlay('rooms-dialog');
-    showToast(`Entered ${roomMeta.name}`);
+    const res = await fetch(`/api/runs?levelId=${LEVEL_01.id}`);
+    const data = await res.json();
+    if (data.runs?.[0]) {
+      bestRun = data.runs[0];
+      const bt = document.getElementById('best-time');
+      if (bt) bt.textContent = `${bestRun.durationSec.toFixed(2)}s`;
+    }
   } catch {
-    showToast('Could not switch room right now');
+    // Offline ok
   }
 }
 
-function showToast(msg) {
-  const el = document.getElementById('toast');
+let flashTimer = null;
+function flashStatus(msg) {
+  const el = document.getElementById('flash-banner');
   if (!el) return;
   el.textContent = msg;
   el.classList.add('show');
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), 3200);
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => el.classList.remove('show'), 1400);
+}
+
+function setPaused(paused) {
+  if (mode !== 'playing' && mode !== 'paused') return;
+  sim.paused = paused;
+  mode = paused ? 'paused' : 'playing';
+  document.getElementById('pause-screen').classList.toggle('open', paused);
+  document.getElementById('pause-time').textContent = `${sim.runTime.toFixed(2)}s`;
+  document.getElementById('pause-panes').textContent = String(sim.stats.panesShattered);
+  document.getElementById('pause-props').textContent = String(sim.stats.propsKnocked);
+}
+
+function selectTool(toolNum) {
+  sim.selectedTool = toolNum;
+  for (const btn of document.querySelectorAll('.tool-slot')) {
+    btn.classList.toggle('active', Number(btn.dataset.tool) === toolNum);
+  }
+  if (mode === 'playing') {
+    if (toolNum === 2) { sim.spawnCubeAhead(); flashStatus('DROPPED GLASS CUBE'); }
+    if (toolNum === 3) { sim.spawnOrbAhead(); flashStatus('ROLLED GLASS ORB'); }
+    if (toolNum === 4) { sim.triggerShatterPulse(); flashStatus('SHATTER PULSE'); }
+  }
 }
 
 function updateHUD() {
-  const roomBtn = document.getElementById('room-name');
-  if (roomBtn) roomBtn.textContent = roomMeta.name;
-  const harmonyFill = document.getElementById('harmony-fill');
-  if (harmonyFill) harmonyFill.style.width = `${sim.harmony}%`;
-  const energyFill = document.getElementById('energy-fill');
-  if (energyFill) energyFill.style.width = `${Math.round(sim.player.energy)}%`;
-  const hungerFill = document.getElementById('hunger-fill');
-  if (hungerFill) hungerFill.style.width = `${Math.round(sim.player.hunger)}%`;
-  const crumbsEl = document.getElementById('crumbs-count');
-  if (crumbsEl) crumbsEl.textContent = String(sim.crumbsFed);
-  const treasureEl = document.getElementById('treasure-count');
-  if (treasureEl) treasureEl.textContent = `${sim.nestItems.length}/8`;
-  const connLbl = document.getElementById('conn-label');
-  if (connLbl) connLbl.textContent = net.connected ? `${onlineCount} alive` : 'local';
-  const visionBtn = document.getElementById('btn-vision');
-  if (visionBtn) visionBtn.classList.toggle('active', sim.visionOn);
-  const carryEl = document.getElementById('carry-pill');
-  if (carryEl) {
-    carryEl.classList.toggle('visible', Boolean(sim.player.carrying));
-    if (sim.player.carrying) carryEl.textContent = `Carrying: ${sim.player.carrying.label} → Nest`;
-  }
-  const surfEl = document.getElementById('surface-chip');
-  if (surfEl) {
-    const onWall = sim.player.normal[1] < 0.65;
-    surfEl.textContent = onWall ? 'Climbing Wall' : sim.player.sheltered ? 'Sheltered' : 'Cathedral Floor';
-  }
+  if (!sim) return;
+  document.getElementById('hud-timer').textContent = `${sim.runTime.toFixed(2)}s`;
+  document.getElementById('hud-panes').textContent = String(sim.stats.panesShattered);
+  document.getElementById('hud-knocked').textContent = String(sim.stats.propsKnocked);
+  document.getElementById('hud-slow').classList.toggle('show', sim.slowMo);
 }
 
-function populateShellStudio(profile) {
-  const nameInput = document.getElementById('roach-name-input');
-  const hueP = document.getElementById('hue-primary');
-  const hueS = document.getElementById('hue-shift');
-  const glow = document.getElementById('glow-intensity');
-  const grid = document.getElementById('preset-grid');
-
-  if (nameInput) nameInput.value = profile.displayName || sim.player.name;
-  if (hueP) hueP.value = String(profile.huePrimary);
-  if (hueS) hueS.value = String(profile.hueShift);
-  if (glow) glow.value = String(profile.glowIntensity);
-
-  if (grid && shellPresets.length > 0) {
-    grid.innerHTML = '';
-    for (const preset of shellPresets) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'preset-swatch';
-      const [r1, g1, b1] = hslToRgb(preset.huePrimary, 0.85, 0.56).map((v) => Math.round(v * 255));
-      const [r2, g2, b2] = hslToRgb(preset.hueShift, 0.88, 0.62).map((v) => Math.round(v * 255));
-      btn.innerHTML = `<span class="swatch-orb" style="background:linear-gradient(135deg,rgb(${r1},${g1},${b1}),rgb(${r2},${g2},${b2}))"></span><span>${preset.name}</span>`;
-      btn.addEventListener('click', () => {
-        sim.player.shell = { ...preset, shellPreset: preset.id };
-        if (hueP) hueP.value = String(preset.huePrimary);
-        if (hueS) hueS.value = String(preset.hueShift);
-        if (glow) glow.value = String(preset.glowIntensity);
-        audio.playChirp(0.3);
-        saveCurrentProfile();
-      });
-      grid.appendChild(btn);
-    }
-  }
-}
-
-async function saveCurrentProfile() {
-  try {
-    await net.saveProfile({
-      displayName: sim.player.name,
-      shellPreset: sim.player.shell.shellPreset,
-      huePrimary: sim.player.shell.huePrimary,
-      hueShift: sim.player.shell.hueShift,
-      glowIntensity: sim.player.shell.glowIntensity,
-      antennaGlow: sim.player.shell.antennaGlow,
-    });
-  } catch {
-    // Silent local fallback
-  }
-}
-
-function populateRoomsList() {
-  const wrap = document.getElementById('rooms-list');
-  if (!wrap) return;
-  wrap.innerHTML = '';
-  for (const r of allRooms) {
-    const card = document.createElement('button');
-    card.type = 'button';
-    card.className = 'room-card' + (r.id === roomMeta.id ? ' current' : '');
-    card.style.setProperty('--accent-a', r.colors?.neonA || '#ff5fb4');
-    card.style.setProperty('--accent-b', r.colors?.neonB || '#48f0ff');
-    card.innerHTML = `
-      <div class="room-card-title">${r.name}${r.id === roomMeta.id ? ' · Here' : ''}</div>
-      <div class="room-card-sub">${r.subtitle}</div>
-    `;
-    card.addEventListener('click', () => switchRoom(r.id));
-    wrap.appendChild(card);
-  }
-}
-
-function refreshMemoriesUI() {
-  const treasuresWrap = document.getElementById('nest-treasures');
-  if (treasuresWrap) {
-    if (sim.nestItems.length === 0) {
-      treasuresWrap.innerHTML = `<div class="empty-note">Gather glowing crystals around the room to crown the bottle-cap nest.</div>`;
-    } else {
-      treasuresWrap.innerHTML = sim.nestItems
-        .map((it) => `<span class="treasure-chip"><i style="background:${it.color}"></i>${it.label}</span>`)
-        .join('');
-    }
-  }
-  const list = document.getElementById('memory-list');
-  if (list) {
-    list.innerHTML = sim.memories.slice(0, 14).map((m) => `
-      <div class="memory-row">
-        <div class="memory-text">${escapeHtml(m.text)}</div>
-        <div class="memory-meta">${escapeHtml(m.author)}</div>
-      </div>
-    `).join('');
-  }
-}
-
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-}
-
-function openOverlay(id) {
-  for (const el of document.querySelectorAll('.studio-overlay')) {
-    el.classList.remove('open');
-  }
-  const target = document.getElementById(id);
-  if (target) target.classList.add('open');
-}
-
-function closeOverlay(id) {
-  const target = document.getElementById(id);
-  if (target) target.classList.remove('open');
-}
-
-// ---- Actions & Controls ----
-function toggleVision() {
-  sim.visionOn = !sim.visionOn;
-  audio.playVisionToggle(sim.visionOn);
-  if (sim.visionOn) {
-    sim.addRipple(sim.player.pos[0], sim.player.pos[2], 0);
-    showToast('Antennae Vision — aurora scents & soundwaves revealed');
-  }
-  updateHUD();
-}
-
-function doChirp() {
-  sim.triggerChirp();
-  audio.playChirp();
-  net.sendChirp({ x: sim.player.pos[0], y: sim.player.pos[1], z: sim.player.pos[2], color: '#56f5ff' });
-  showToast('Chirp! Your colony mates hear your call.');
-}
-
-async function paintGlyph() {
-  const kind = sim.cycleGlyphKind();
-  const colors = { food: '#ffbe55', home: '#ff7ea8', wonder: '#7ef7ff' };
-  const payload = {
-    kind,
-    x: sim.player.pos[0],
-    y: sim.player.pos[1],
-    z: sim.player.pos[2],
-    nx: sim.player.normal[0],
-    ny: sim.player.normal[1],
-    nz: sim.player.normal[2],
-    color: colors[kind],
-    author: sim.player.name,
-  };
-  audio.playGlyph();
-  sim.addRipple(payload.x, payload.z, 2);
-  try {
-    const res = await net.addGlyph(roomMeta.id, payload);
-    if (res.glyph && !sim.glyphs.some((g) => g.id === res.glyph.id)) {
-      sim.glyphs.push(res.glyph);
-    }
-    showToast(`Painted ${kind} scent glyph (saved to colony memory)`);
-  } catch {
-    sim.glyphs.push({ id: Date.now(), ...payload });
-  }
-}
-
-function cycleCamera() {
-  camMode = (camMode + 1) % 3;
-  const names = ['Stray Macro Cam', 'Cathedral Vista', 'Orbital Showcase'];
-  showToast(names[camMode]);
-}
-
-// ---- Wire Events ----
-document.getElementById('enter-btn')?.addEventListener('click', () => {
-  gameEntered = true;
-  document.getElementById('title-veil')?.classList.add('dismissed');
-  document.getElementById('hud')?.classList.add('active');
+// ---- Wire Buttons ----
+document.getElementById('start-btn').addEventListener('click', () => {
+  mode = 'playing';
+  sim.paused = false;
+  document.getElementById('title-screen').classList.add('hidden');
+  document.getElementById('hud').classList.add('active');
   audio.unlock();
-  doChirp();
+  audio.playShatter(false);
+  flashStatus('SHATTER THE ALTAR SEAL');
 });
 
-document.getElementById('btn-vision')?.addEventListener('click', () => toggleVision());
-document.getElementById('btn-chirp')?.addEventListener('click', () => doChirp());
-document.getElementById('btn-glyph')?.addEventListener('click', () => paintGlyph());
-document.getElementById('btn-cam')?.addEventListener('click', () => cycleCamera());
-document.getElementById('btn-audio')?.addEventListener('click', (e) => {
-  const on = audio.toggle();
-  e.currentTarget.classList.toggle('active', on);
-  e.currentTarget.textContent = on ? 'Sound On' : 'Muted';
+document.getElementById('btn-pause').addEventListener('click', () => setPaused(true));
+document.getElementById('btn-resume').addEventListener('click', () => setPaused(false));
+document.getElementById('btn-restart').addEventListener('click', () => {
+  sim.resetLevel();
+  setPaused(false);
+  flashStatus('LEVEL RESET');
+});
+document.getElementById('btn-quit').addEventListener('click', () => {
+  sim.resetLevel();
+  sim.paused = false;
+  mode = 'title';
+  document.getElementById('pause-screen').classList.remove('open');
+  document.getElementById('win-screen').classList.remove('open');
+  document.getElementById('hud').classList.remove('active');
+  document.getElementById('title-screen').classList.remove('hidden');
 });
 
-document.getElementById('btn-shell')?.addEventListener('click', () => openOverlay('shell-dialog'));
-document.getElementById('btn-nest')?.addEventListener('click', () => { refreshMemoriesUI(); openOverlay('nest-dialog'); });
-document.getElementById('btn-room')?.addEventListener('click', () => { populateRoomsList(); openOverlay('rooms-dialog'); });
+document.getElementById('toggle-slowmo').addEventListener('change', (e) => {
+  sim.slowMo = e.target.checked;
+  updateHUD();
+});
+document.getElementById('toggle-film').addEventListener('change', (e) => {
+  renderer.filmRaw = e.target.checked ? 0.85 : 0.25;
+  document.getElementById('film-grain').classList.toggle('raw', e.target.checked);
+});
+document.getElementById('toggle-audio').addEventListener('change', (e) => {
+  audio.setEnabled(e.target.checked);
+});
 
-for (const closeBtn of document.querySelectorAll('[data-close]')) {
-  closeBtn.addEventListener('click', () => closeOverlay(closeBtn.dataset.close));
+document.getElementById('win-replay').addEventListener('click', () => {
+  sim.resetLevel();
+  mode = 'playing';
+  document.getElementById('win-screen').classList.remove('open');
+});
+document.getElementById('win-sandbox').addEventListener('click', () => {
+  mode = 'playing';
+  document.getElementById('win-screen').classList.remove('open');
+  flashStatus('FREE SANDBOX MODE — SPAWN WITH 2 / 3 / 4');
+});
+
+for (const btn of document.querySelectorAll('.tool-slot')) {
+  btn.addEventListener('click', () => selectTool(Number(btn.dataset.tool)));
 }
 
-// Live Shell Studio sliders
-for (const id of ['hue-primary', 'hue-shift', 'glow-intensity']) {
-  document.getElementById(id)?.addEventListener('input', (e) => {
-    const val = parseFloat(e.target.value);
-    if (id === 'hue-primary') sim.player.shell.huePrimary = val;
-    if (id === 'hue-shift') sim.player.shell.hueShift = val;
-    if (id === 'glow-intensity') sim.player.shell.glowIntensity = val;
-  });
-  document.getElementById(id)?.addEventListener('change', () => saveCurrentProfile());
-}
-document.getElementById('roach-name-input')?.addEventListener('change', (e) => {
-  const v = e.target.value.trim();
-  if (v) {
-    sim.player.name = v.slice(0, 24);
-    saveCurrentProfile();
-    showToast(`Shell identity saved as ${sim.player.name}`);
-  }
-});
-
-// Memory wall posting
-document.getElementById('memory-form')?.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const inp = document.getElementById('memory-input');
-  const text = inp?.value.trim();
-  if (!text) return;
-  inp.value = '';
-  try {
-    const res = await net.addMemory(roomMeta.id, text, sim.player.name);
-    if (res.memory && !sim.memories.some((m) => m.id === res.memory.id)) {
-      sim.memories.unshift(res.memory);
-    }
-    refreshMemoriesUI();
-    audio.playChirp(0.15);
-    showToast('Pinned to the Colony Memory Wall');
-  } catch {
-    showToast('Memory saved locally');
-  }
-});
-
-// Weather/sky mood buttons
-for (const wb of document.querySelectorAll('[data-weather]')) {
-  wb.addEventListener('click', async () => {
-    const weather = wb.dataset.weather;
-    const targetTime = weather === 'neon' ? 0.08 : weather === 'golden' ? 0.44 : weather === 'mist' ? 0.56 : 0.72;
-    roomMeta.weather = weather;
-    sim.worldTime = targetTime;
-    audio.playVisionToggle(weather === 'neon');
-    try {
-      await net.setWeather(roomMeta.id, weather, targetTime);
-      showToast(`Atmosphere shifted to ${wb.textContent}`);
-    } catch {
-      // local fallback
-    }
-  });
-}
-
-// Keyboard controls
+// ---- Keyboard & Mouse ----
 window.addEventListener('keydown', (e) => {
-  if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
   const k = e.key.toLowerCase();
-  if (k === 'escape') {
-    for (const el of document.querySelectorAll('.studio-overlay')) el.classList.remove('open');
+  if (k === 'escape' || k === 'p') {
+    if (mode === 'playing') setPaused(true);
+    else if (mode === 'paused') setPaused(false);
     return;
   }
-  if (!gameEntered && (k === 'enter' || k === ' ')) {
-    document.getElementById('enter-btn')?.click();
+  if (mode === 'title' && (k === 'enter' || k === ' ')) {
+    document.getElementById('start-btn').click();
     return;
   }
+  if (mode !== 'playing') return;
+
+  if (k === ' ') {
+    e.preventDefault();
+    input.jumpPressed = true;
+  } else if (k === 'shift') {
+    input.dashPressed = true;
+  } else if (k === 'r') {
+    sim.resetLevel();
+    flashStatus('LEVEL RESET');
+  } else if (k === 't') {
+    sim.slowMo = !sim.slowMo;
+    document.getElementById('toggle-slowmo').checked = sim.slowMo;
+    flashStatus(sim.slowMo ? 'SLOW-MO 0.34×' : 'NORMAL SPEED');
+  } else if (k === '1') selectTool(1);
+  else if (k === '2') selectTool(2);
+  else if (k === '3') selectTool(3);
+  else if (k === '4') selectTool(4);
+
   keys.add(k);
-  if (k === 'q') toggleVision();
-  else if (k === 'e') doChirp();
-  else if (k === 'f') paintGlyph();
-  else if (k === 'c') cycleCamera();
 });
 window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
 
-// Pointer orbit & zoom
-let dragging = false, lastX = 0, lastY = 0;
-canvas.addEventListener('pointerdown', (e) => {
-  dragging = true;
-  lastX = e.clientX;
-  lastY = e.clientY;
-});
+let dragging = false, lx = 0, ly = 0;
+canvas.addEventListener('pointerdown', (e) => { dragging = true; lx = e.clientX; ly = e.clientY; });
 window.addEventListener('pointerup', () => { dragging = false; });
 window.addEventListener('pointermove', (e) => {
-  if (!dragging) return;
-  const dx = e.clientX - lastX;
-  const dy = e.clientY - lastY;
-  lastX = e.clientX;
-  lastY = e.clientY;
-  camYaw -= dx * 0.006;
-  camPitch = clamp(camPitch + dy * 0.005, 0.06, 0.92);
+  if (!dragging || mode !== 'playing') return;
+  camYaw -= (e.clientX - lx) * 0.0065;
+  camPitch = clamp(camPitch + (e.clientY - ly) * 0.005, 0.14, 0.85);
+  lx = e.clientX; ly = e.clientY;
 });
 canvas.addEventListener('wheel', (e) => {
+  if (mode !== 'playing') return;
   e.preventDefault();
-  camDist = clamp(camDist + e.deltaY * 0.0035, 1.35, 7.6);
+  camDist = clamp(camDist + e.deltaY * 0.004, 3.0, 10.5);
 }, { passive: false });
 
-// ---- Main 60fps Engine Loop ----
-let lastTs = performance.now();
-let hudTimer = 0;
+// ---- Main Loop ----
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
 
-function frame(now) {
-  const dt = Math.min(0.05, (now - lastTs) / 1000);
-  lastTs = now;
-
-  // Read keyboard vector
-  if (gameEntered && !document.querySelector('.studio-overlay.open')) {
+  if (mode === 'playing') {
     input.mx = (keys.has('d') || keys.has('arrowright') ? 1 : 0) - (keys.has('a') || keys.has('arrowleft') ? 1 : 0);
     input.mz = (keys.has('w') || keys.has('arrowup') ? 1 : 0) - (keys.has('s') || keys.has('arrowdown') ? 1 : 0);
-    input.dash = keys.has('shift');
   } else {
-    input.mx = 0; input.mz = 0; input.dash = false;
+    input.mx = 0; input.mz = 0;
   }
 
-  const camForward = [camTarget[0] - camEye[0], camTarget[1] - camEye[1], camTarget[2] - camEye[2]];
-  sim.update(dt, input, camForward);
+  const camFwd = [camTarget[0] - camEye[0], 0, camTarget[2] - camEye[2]];
+  sim.step(dt, input, camFwd);
 
   // Camera framing
-  let desiredEye, desiredTarget;
-  if (!gameEntered || camMode === 2) {
-    // Sweeping museum-grade key-art hero framing showing iridescent roach, honey mirrors, window light & bottle-cap nest!
-    const orbit = !gameEntered ? Math.sin(sim.time * 0.16) * 0.18 - 0.16 : sim.time * 0.25 + camYaw;
-    const rad = !gameEntered ? 3.55 : 4.65;
-    desiredTarget = [0.25, 0.42, -1.1];
-    desiredEye = [
-      sim.player.pos[0] * 0.25 + Math.sin(orbit) * rad,
-      !gameEntered ? 1.12 : 1.75,
-      sim.player.pos[2] * 0.25 + Math.cos(orbit) * rad + 0.55,
-    ];
-  } else if (camMode === 1) {
-    desiredTarget = [0.0, 0.5, -1.1];
-    desiredEye = [Math.sin(camYaw) * 5.9, 2.75 + Math.sin(camPitch) * 1.4, Math.cos(camYaw) * 5.4 + 0.8];
+  let wantEye, wantTarget;
+  if (mode === 'title') {
+    // Raw 1985 theatrical hero composition: low dramatic angle looking past the Stained-Glass Cockroach
+    // straight down the moonlit flagstones through the glass barrier toward the towering Shattered Rose Window!
+    const sway = Math.sin(now * 0.00035) * 0.65;
+    wantEye = [sway + 1.15, 1.55, 7.65];
+    wantTarget = [0, 1.65, -4.6];
   } else {
-    // Stray-style intimate macro follow camera
-    desiredTarget = [sim.player.pos[0], sim.player.pos[1] + 0.28, sim.player.pos[2]];
-    desiredEye = [
-      desiredTarget[0] + Math.sin(camYaw) * Math.cos(camPitch) * camDist,
-      Math.max(0.28, desiredTarget[1] + Math.sin(camPitch) * camDist + 0.28),
-      desiredTarget[2] + Math.cos(camYaw) * Math.cos(camPitch) * camDist,
+    wantTarget = [sim.player.pos[0], sim.player.pos[1] + 0.72, sim.player.pos[2] - 1.2];
+    wantEye = [
+      sim.player.pos[0] + Math.sin(camYaw) * Math.cos(camPitch) * camDist,
+      Math.max(0.95, sim.player.pos[1] + Math.sin(camPitch) * camDist + 0.75),
+      sim.player.pos[2] + Math.cos(camYaw) * Math.cos(camPitch) * camDist,
     ];
-    // Keep camera inside open front cathedral space so walls never block your view
-    desiredEye[0] = clamp(desiredEye[0], -4.2, 4.2);
-    desiredEye[2] = clamp(desiredEye[2], -3.8, 5.2);
   }
 
-  camEye = damp3(camEye, desiredEye, gameEntered ? 5.5 : 2.2, dt);
-  camTarget = damp3(camTarget, desiredTarget, gameEntered ? 6.5 : 2.2, dt);
+  const shakeAmt = sim.paused ? 0 : sim.shake * 0.24;
+  const sx = (Math.random() - 0.5) * shakeAmt;
+  const sy = (Math.random() - 0.5) * shakeAmt;
+  camEye = damp3(camEye, wantEye, mode === 'title' ? 2.5 : 8.5, dt);
+  camTarget = damp3(camTarget, wantTarget, mode === 'title' ? 2.5 : 10.0, dt);
 
-  audio.updateAmbient(roomMeta.weather, sim.visionOn, sim.player.speed, dt);
-  renderer.render(sim, roomMeta, camEye, camTarget);
-
-  if (gameEntered) {
-    net.sendState({
-      name: sim.player.name,
-      x: sim.player.pos[0], y: sim.player.pos[1], z: sim.player.pos[2],
-      nx: sim.player.normal[0], ny: sim.player.normal[1], nz: sim.player.normal[2],
-      fx: sim.player.forward[0], fy: sim.player.forward[1], fz: sim.player.forward[2],
-      speed: sim.player.speed,
-      huePrimary: sim.player.shell.huePrimary,
-      hueShift: sim.player.shell.hueShift,
-      glowIntensity: sim.player.shell.glowIntensity,
-      carrying: sim.player.carrying?.color || null,
-      vision: sim.visionOn,
-    }, dt);
-  }
-
-  hudTimer += dt;
-  if (hudTimer > 0.2) {
-    hudTimer = 0;
-    updateHUD();
-  }
-
-  requestAnimationFrame(frame);
+  renderer.render(sim, [camEye[0] + sx, camEye[1] + sy, camEye[2]], camTarget);
+  if (mode === 'playing') updateHUD();
+  requestAnimationFrame(loop);
 }
 
-init();
-requestAnimationFrame(frame);
+loadRecords();
+requestAnimationFrame(loop);
